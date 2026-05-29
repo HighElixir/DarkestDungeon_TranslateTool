@@ -1,0 +1,5 @@
+# Optional UI frameworks for rendering-performance PoCs.
+wxPython
+PySide6
+dearpygui
+
