@@ -1,5 +1,5 @@
 /**
- * DD TranslateHelper compatible GAS Web App.
+ * DD TranslateTools compatible GAS Web App.
  *
  * Expected params:
  *   text   : text to translate

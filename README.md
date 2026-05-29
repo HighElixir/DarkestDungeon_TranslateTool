@@ -1,25 +1,27 @@
-# DD TranslateHelper
+# DD TranslateTools
 
-Darkest Dungeon の `localization/*.xml` を扱うための補助ツールです。
+Darkest Dungeon の `localization/*.xml` を扱うためのツールです。
 
-いまの主用途は `translateEditor` です。
+主に `translateEditor` を使って、翻訳の読み込み・比較・編集・補助処理を行います。
+
+## できること
 
 - source / target XML の比較
-- target 直接編集
+- target XML の直接編集
 - 不足キー挿入
 - ルール置換
 - 機械翻訳
 - AutoCp / loc2 補助
 - TSV / TMX 出力
 
-## 起動
+## 起動方法
 
 リポジトリ直下で次のどちらかを使います。
 
+- `start_translate_tools.bat`
 - `start_translate_helper.bat`
-- `python APP.py`
 
-## translateEditor の基本
+## translateEditor の使い方
 
 ### 読み込みモード
 
@@ -28,8 +30,8 @@ Darkest Dungeon の `localization/*.xml` を扱うための補助ツールです
 - `全XML`
   - source / target 両方の `localization` 直下 XML を全件対象にします。
   - 同名 XML はそのまま対応付けます。
-  - source 側にしか無い XML は `missing_target` として見えます。
-  - target 側にしか無い XML は `missing_source` として見えます。
+  - source 側にしか無い XML は `missing_target` として表示されます。
+  - target 側にしか無い XML は `missing_source` として表示されます。
 
 ### 保存
 
@@ -37,16 +39,16 @@ Darkest Dungeon の `localization/*.xml` を扱うための補助ツールです
   - 編集保存
 - `Ctrl+Shift+S`
   - 別名保存
-- 未保存のまま再読込 / 作業スペース切替 / アプリ終了をすると、
-  `保存 / 保存せず続行 / キャンセル` を確認します。
+- 未保存のまま再読込 / 作業スペース切替 / 終了をすると、
+  `保存 / 保存せず続行 / キャンセル` の確認が出ます。
 
 ### 不足キー挿入
 
 - `missing_target` 行を target XML に追加できます。
-- 追加時の target 初期値は空文字ではなく、
-  **source 側の原語テキスト** をそのまま入れます。
+- 追加時の target 初期値には、
+  source 側の原語テキストがそのまま入ります。
 
-## ショートカット
+## 主なショートカット
 
 - `F1` ヘルプ
 - `F5` translateEditor フォルダ再読込
@@ -56,34 +58,3 @@ Darkest Dungeon の `localization/*.xml` を扱うための補助ツールです
 - `Alt+M` 現在行を機械翻訳
 - `Alt+G` 現在行を Google 翻訳で開く
 - `Ctrl+Shift+M` 全対象を機械翻訳
-
-## テスト
-
-例:
-
-```powershell
-python -m pytest -q
-```
-
-## 未実装メモ: file_pair_map.json
-
-将来的に、`target` 側のファイル名を自由にしつつ、
-どの `source` XML を対応元にするかを明示したい場合は
-`file_pair_map.json` を入れる方針を想定しています。
-
-最小仕様の案:
-
-```json
-{
-  "ui_ja_custom.xml": "campaign_tutorial.xml",
-  "buffs_custom.xml": "buffs.xml"
-}
-```
-
-想定ルール:
-
-1. `file_pair_map.json` があればそれを優先
-2. 無ければ同名 XML で対応付け
-
-この段階では **ID 単位の別名管理までは行わず**、
-まずは `target XML 名 -> source XML 名` の対応だけを扱う予定です。

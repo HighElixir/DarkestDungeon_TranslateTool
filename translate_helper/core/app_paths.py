@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-APP_NAME = "DD TranslateHelper"
-APP_HOME_ENV = "DD_TRANSLATEHELPER_HOME"
+APP_NAME = "DD TranslateTools"
+APP_HOME_ENV = "DD_TRANSLATETOOLS_HOME"
 APP_HOME_FILE_NAME = "app_home.json"
 
 
@@ -73,8 +73,8 @@ def default_app_home() -> Path:
     """Writable app home directory selected by runtime mode.
 
     Priority:
-    1) DD_TRANSLATEHELPER_HOME (explicit override)
-    2) %APPDATA%/DD TranslateHelper (frozen executable)
+    1) DD_TRANSLATETOOLS_HOME (explicit override)
+    2) %APPDATA%/DD TranslateTools (frozen executable)
     3) project root (source/dev run)
     """
     override = os.getenv(APP_HOME_ENV, "").strip()

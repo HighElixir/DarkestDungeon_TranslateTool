@@ -57,6 +57,6 @@ if not "%RC%"=="0" (
 
 echo.
 echo [OK] Build finished.
-echo [OUT] "%ROOT%dist\DDTranslateHelper.exe"
+echo [OUT] "%ROOT%dist\DDTranslateTools.exe"
 pause
 exit /b 0

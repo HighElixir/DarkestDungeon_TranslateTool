@@ -230,7 +230,7 @@ def write_memory_tmx(
     lines.append('<?xml version="1.0" encoding="UTF-8"?>')
     lines.append('<tmx version="1.4">')
     lines.append(
-        f'  <header creationtool="DDTranslateHelper" creationtoolversion="1.0" '
+        f'  <header creationtool="DDTranslateTools" creationtoolversion="1.0" '
         f'datatype="PlainText" segtype="sentence" adminlang="en" srclang="{escape(src)}"/>'
     )
     lines.append("  <body>")

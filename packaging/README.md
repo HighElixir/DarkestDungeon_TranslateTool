@@ -16,5 +16,5 @@ This directory contains packaging assets for future EXE builds.
 - Runtime writable files (`settings.json`, `.env`) are resolved by
   `translate_helper.core.app_paths`:
   - Source run: repository root
-  - Frozen EXE run: `%APPDATA%/DD TranslateHelper`
-  - Override: `DD_TRANSLATEHELPER_HOME`
+  - Frozen EXE run: `%APPDATA%/DD TranslateTools`
+  - Override: `DD_TRANSLATETOOLS_HOME`
