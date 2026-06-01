@@ -8,7 +8,12 @@ from .export_memory import (
     write_memory_tmx,
     write_memory_tsv,
 )
-from .mt import MTProviderConfig, apply_machine_translation_to_target, test_mt_provider_translation
+from .mt import (
+    MTProviderConfig,
+    apply_machine_translation_to_target,
+    build_mt_provider,
+    test_mt_provider_translation,
+)
 from .rules import (
     DEFAULT_GLOSSARY_FILE_NAME,
     RuleDefinition,
@@ -45,6 +50,7 @@ __all__ = [
     "search_glossary_terms",
     "MTProviderConfig",
     "apply_machine_translation_to_target",
+    "build_mt_provider",
     "test_mt_provider_translation",
     "run_translate_editor_autocp",
 ]

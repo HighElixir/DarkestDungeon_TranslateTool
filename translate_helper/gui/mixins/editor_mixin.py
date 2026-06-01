@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 import json
 import re
@@ -9,7 +8,6 @@ import webbrowser
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 from lxml import etree as LET
 
@@ -26,9 +24,11 @@ from ...translate_editor import (
 from ..autocomplete import AutocompleteEntry, build_editor_filter_suggestions
 from ..validators import localize_validation_error, validate_localization_xml_dir
 
-
 class EditorMixin:
     """Editor, memory, translate-editor, MT, and compare helper methods."""
+
+    _EDITOR_FILTER_DEBOUNCE_MS = 180
+    _EDITOR_TREEVIEW_HEAVY_ROWS = 4000
 
     def _load_memory_mod_folder(self):
         translated_mod_dir = self.var_mem_translated_mod_dir.get().strip()
@@ -122,7 +122,7 @@ class EditorMixin:
             return
         self.tv_compare.delete(*self.tv_compare.get_children())
         show_file_always = bool(self.var_compare_show_file_always.get())
-        id_occ_counts: Dict[str, int] = {}
+        id_occ_counts: dict[str, int] = {}
         for row in rows:
             if isinstance(row, dict):
                 sid = str(row.get("sid", ""))
@@ -153,12 +153,12 @@ class EditorMixin:
                 values=(sid_occ, src_short, tgt_short, status),
             )
 
-    def _filtered_compare_rows(self) -> List[object]:
+    def _filtered_compare_rows(self) -> list[object]:
         needle = self.var_compare_filter.get().strip().lower()
         if not needle:
             return list(self._compare_rows_all)
 
-        out: List[object] = []
+        out: list[object] = []
         for row in self._compare_rows_all:
             if isinstance(row, dict):
                 file_name = str(row.get("file_name", ""))
@@ -301,7 +301,7 @@ class EditorMixin:
             return
 
         # Parse TSV: each line "id#occ<TAB>text" or "id<TAB>text"
-        updates: Dict[str, str] = {}
+        updates: dict[str, str] = {}
         skipped = 0
         for line in raw.splitlines():
             parts = line.split("\t", 1)
@@ -334,6 +334,7 @@ class EditorMixin:
                 continue
             if self._apply_editor_value(key, new_text):
                 matched += 1
+        self._close_editor_undo_group(matched)
 
         self._refresh_editor_preview()
         msg = self._t("applied_rows_count_msg", default="Applied {count} rows.").format(
@@ -404,34 +405,133 @@ class EditorMixin:
         if hasattr(self, "ent_editor_filter"):
             self.ent_editor_filter.focus_set()
 
-    def _editor_bulk_replace_in_targets(self, find_widget=None) -> None:
-        """Bulk-replace a string across all visible target entries.
+    def _editor_search_prefill_widget(self, event=None):
+        widget = getattr(event, "widget", None)
+        if widget is None:
+            try:
+                widget = self.focus_get()
+            except Exception:
+                widget = None
+        if widget in (getattr(self, "txt_editor_source", None), getattr(self, "txt_editor_body", None)):
+            return widget
+        return None
 
-        Pops a small dialog: find field (pre-filled with selection) and
-        replace field.  Replaces all occurrences in ``_editor_rows_all``
-        entries that are currently visible (after filter) and not
-        ``missing_target``.
-        """
+    @staticmethod
+    def _set_editor_search_entry_invalid(entry, invalid: bool) -> None:
+        color = "#cc3333" if invalid else "#a0a0a0"
+        fill = "#fff1f1" if invalid else "#ffffff"
+        try:
+            entry.configure(highlightbackground=color, highlightcolor=color, highlightthickness=2 if invalid else 1)
+            entry.configure(bg=fill)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _expand_editor_regex_replace(
+        match: re.Match[str],
+        replace_template: str,
+        *,
+        source_text: str,
+        target_text: str,
+    ) -> str:
+        expanded = match.expand(replace_template)
+        return expanded.replace("${source}", source_text).replace("${target}", target_text)
+
+    @classmethod
+    def _apply_editor_regex_replace_all(
+        cls,
+        pattern: re.Pattern[str],
+        text: str,
+        replace_template: str,
+        *,
+        source_text: str,
+        allow_zero_width: bool = False,
+    ) -> str:
+        def repl(match: re.Match[str]) -> str:
+            if match.end() == match.start() and not allow_zero_width:
+                return match.group(0)
+            return cls._expand_editor_regex_replace(
+                match,
+                replace_template,
+                source_text=source_text,
+                target_text=text,
+            )
+
+        return pattern.sub(repl, text)
+
+    @staticmethod
+    def _expand_editor_regex_search_tokens(pattern_text: str) -> str:
+        return str(pattern_text).replace("${blank}", r"\A\s*\Z")
+
+    @staticmethod
+    def _editor_regex_allows_zero_width_matches(pattern_text: str) -> bool:
+        return "${blank}" in str(pattern_text)
+
+    def _schedule_editor_search_preview_refresh(
+        self,
+        dialog: tk.Toplevel,
+        state: dict[str, object],
+        invalidate_matches,
+        build_matches,
+    ) -> None:
+        invalidate_matches()
+        job = state.get("preview_job")
+        if job is not None:
+            try:
+                dialog.after_cancel(job)
+            except Exception:
+                pass
+        state["preview_job"] = dialog.after(
+            self._EDITOR_FILTER_DEBOUNCE_MS,
+            lambda: build_matches(notify_empty=False),
+        )
+
+    def _editor_bulk_replace_in_targets(self, find_widget=None, *, focus_replace: bool = False) -> None:
+        """Open a lightweight VS-like search/replace dialog for target text."""
         pre_find = ""
         if find_widget is not None:
             pre_find = self._editor_get_selected_text(find_widget).strip()
 
-        # Build a minimal dialog
+        existing = getattr(self, "_editor_search_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    if pre_find and hasattr(self, "_editor_search_find_var"):
+                        self._editor_search_find_var.set(pre_find)
+                    existing.deiconify()
+                    existing.lift()
+                    target = (
+                        getattr(self, "_editor_search_replace_entry", None)
+                        if focus_replace
+                        else getattr(self, "_editor_search_find_entry", None)
+                    )
+                    if target is not None:
+                        target.focus_set()
+                        target.selection_range(0, "end")
+                    return
+            except Exception:
+                pass
+
         dlg = tk.Toplevel(self)
-        dlg.title(self._t("bulk_replace", default="Bulk Replace"))
+        self._editor_search_dialog = dlg
+        dlg.title(self._t("editor_search_dialog_title", default="検索 / 置換"))
         dlg.resizable(False, False)
-        dlg.grab_set()
         dlg.transient(self)
 
         pad = 8
         ttk.Label(dlg, text=self._t("search", default="Search Text:")).grid(row=0, column=0, sticky="w", padx=pad, pady=(pad, 2))
         var_find = tk.StringVar(value=pre_find)
-        ent_find = ttk.Entry(dlg, textvariable=var_find, width=40)
+        self._editor_search_find_var = var_find
+        ent_find = tk.Entry(dlg, textvariable=var_find, width=40, relief="solid", bd=1, highlightthickness=1)
+        self._editor_search_find_entry = ent_find
         ent_find.grid(row=0, column=1, sticky="ew", padx=pad, pady=(pad, 2))
+        self._set_editor_search_entry_invalid(ent_find, False)
 
         ttk.Label(dlg, text=self._t("after_replace", default="After Replace:")).grid(row=1, column=0, sticky="w", padx=pad, pady=(2, 2))
         var_replace = tk.StringVar()
-        ent_replace = ttk.Entry(dlg, textvariable=var_replace, width=40)
+        self._editor_search_replace_var = var_replace
+        ent_replace = tk.Entry(dlg, textvariable=var_replace, width=40, relief="solid", bd=1, highlightthickness=1)
+        self._editor_search_replace_entry = ent_replace
         ent_replace.grid(row=1, column=1, sticky="ew", padx=pad, pady=(2, 2))
 
         var_scope = tk.StringVar(value="filtered")
@@ -449,7 +549,7 @@ class EditorMixin:
         var_regex = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             dlg,
-            text=self._t("regex_mode_1", default="Regex Mode (supports \\1 capture groups)"),
+            text=self._t("regex_mode_1", default=r"Regex Mode (supports \1, ${source}, ${target}, ${blank})"),
             variable=var_regex,
         ).grid(
             row=4, column=0, columnspan=2, sticky="w", padx=pad, pady=(2, 2)
@@ -460,36 +560,164 @@ class EditorMixin:
             row=5, column=0, columnspan=2, sticky="w", padx=pad, pady=(2, 2)
         )
 
-        def do_replace():
+        state: dict[str, object] = {"matches": [], "index": -1, "preview_job": None}
+
+        def current_search_signature() -> tuple[str, bool, bool, str]:
+            return (
+                str(var_find.get()),
+                bool(var_case.get()),
+                bool(var_regex.get()),
+                str(var_scope.get()),
+            )
+
+        def allow_zero_width_matches() -> bool:
+            return bool(var_regex.get()) and self._editor_regex_allows_zero_width_matches(var_find.get())
+
+        def invalidate_matches(*_args) -> None:
+            state["matches"] = []
+            state["index"] = -1
+            state["query_sig"] = None
+            var_result.set("")
+
+        def compile_pattern(*, notify_empty: bool = True):
             find = var_find.get()
-            replace = var_replace.get()
             if not find:
-                messagebox.showwarning(
-                    self._t("ui_msg_225", default="Warning"),
-                    self._t("search_text_required", default="Enter a search string."),
-                    parent=dlg,
-                )
-                return
-            ignore_case = var_case.get()
-            use_regex = var_regex.get()
-            flags = re.IGNORECASE if ignore_case else 0
-            if use_regex:
-                try:
-                    pattern = re.compile(find, flags)
-                except re.error as exc:
-                    messagebox.showerror(
-                        self._t("ui_msg_226", default="Regex Error"),
-                        f"{self._t('invalid_pattern_msg', default='The pattern is invalid:')}\n{exc}",
+                self._set_editor_search_entry_invalid(ent_find, False)
+                if notify_empty:
+                    messagebox.showwarning(
+                        self._t("ui_msg_225", default="Warning"),
+                        self._t("search_text_required", default="Enter a search string."),
                         parent=dlg,
                     )
+                return None
+            flags = re.IGNORECASE if var_case.get() else 0
+            if var_regex.get():
+                try:
+                    pattern = re.compile(self._expand_editor_regex_search_tokens(find), flags)
+                    self._set_editor_search_entry_invalid(ent_find, False)
+                    return pattern
+                except re.error as exc:
+                    self._set_editor_search_entry_invalid(ent_find, True)
+                    var_result.set(
+                        f"{self._t('ui_msg_226', default='Regex Error')}: {exc}"
+                    )
+                    return None
+            self._set_editor_search_entry_invalid(ent_find, False)
+            return re.compile(re.escape(find), flags)
+
+        def search_rows():
+            return self._filtered_editor_rows() if var_scope.get() == "filtered" else list(self._editor_rows_all)
+
+        def build_matches(*, notify_empty: bool = True):
+            pattern = compile_pattern(notify_empty=notify_empty)
+            if pattern is None:
+                return None
+            matches: list[tuple[str, int, int]] = []
+            for row in search_rows():
+                key = str(row.get("key", ""))
+                if key.startswith("missing::"):
+                    continue
+                text = str(row.get("text", ""))
+                for m in pattern.finditer(text):
+                    if m.end() > m.start() or allow_zero_width_matches():
+                        matches.append((key, m.start(), m.end()))
+            state["matches"] = matches
+            state["index"] = -1
+            state["query_sig"] = current_search_signature()
+            var_result.set(
+                self._t("editor_search_matches_msg", default="{count} matches").format(count=len(matches))
+                if matches
+                else self._t("editor_search_no_matches", default="No matches")
+            )
+            return pattern
+
+        def show_match(match_index: int) -> bool:
+            matches = list(state.get("matches", []))
+            if not matches:
+                var_result.set(self._t("editor_search_no_matches", default="No matches"))
+                return False
+            match_index %= len(matches)
+            state["index"] = match_index
+            key, start_off, end_off = matches[match_index]
+            self._focus_editor_row_by_key(str(key))
+            self._sync_editor_text_from_selected()
+            if hasattr(self, "txt_editor_body"):
+                start = f"1.0+{int(start_off)}c"
+                end = f"1.0+{int(end_off)}c"
+                try:
+                    self.txt_editor_body.focus_set()
+                    self.txt_editor_body.tag_remove("sel", "1.0", "end")
+                    self.txt_editor_body.tag_add("sel", start, end)
+                    self.txt_editor_body.mark_set("insert", end)
+                    self.txt_editor_body.see(start)
+                except Exception:
+                    pass
+            var_result.set(
+                self._t("editor_search_match_pos_msg", default="Match {current}/{total}").format(
+                    current=match_index + 1,
+                    total=len(matches),
+                )
+            )
+            return True
+
+        def do_find_next(step: int = 1):
+            matches = list(state.get("matches", []))
+            if state.get("query_sig") != current_search_signature() or not matches:
+                if build_matches() is None:
                     return
+                matches = list(state.get("matches", []))
+            if not matches:
+                return
+            cur = int(state.get("index", -1))
+            next_index = 0 if cur < 0 else cur + step
+            show_match(next_index)
+
+        def do_replace_current():
+            if state.get("query_sig") != current_search_signature() or not list(state.get("matches", [])):
+                if build_matches() is None:
+                    return
+                if not show_match(0):
+                    return
+            matches = list(state.get("matches", []))
+            idx = int(state.get("index", -1))
+            if idx < 0 or idx >= len(matches):
+                return
+            key, start_off, end_off = matches[idx]
+            row = self._get_editor_row_by_key(str(key))
+            if row is None:
+                return
+            text = str(row.get("text", ""))
+            pattern = compile_pattern()
+            if pattern is None:
+                return
+            if var_regex.get():
+                match = pattern.search(text, int(start_off))
+                if match is None or match.start() != int(start_off) or match.end() != int(end_off):
+                    return
+                if match.end() == match.start() and not allow_zero_width_matches():
+                    return
+                replacement = self._expand_editor_regex_replace(
+                    match,
+                    var_replace.get(),
+                    source_text=str(row.get("source_text", "")),
+                    target_text=text,
+                )
             else:
-                pattern = re.compile(re.escape(find), flags)
-            if var_scope.get() == "filtered":
-                target_rows = self._filtered_editor_rows()
-            else:
-                target_rows = list(self._editor_rows_all)
-            # Push a group sentinel so all replacements undo in one step
+                replacement = var_replace.get()
+            new_text = text[: int(start_off)] + replacement + text[int(end_off) :]
+            self._apply_editor_value(str(key), new_text, record_history=True, clear_redo=True)
+            self._refresh_editor_preview()
+            self._focus_editor_row_by_key(str(key))
+            self._sync_editor_text_from_selected()
+            build_matches()
+            do_find_next(1)
+
+        def do_replace():
+            pattern = compile_pattern()
+            if pattern is None:
+                return
+            replace = var_replace.get()
+            target_rows = search_rows()
             self._push_editor_undo_group_start()
             count = 0
             for row in target_rows:
@@ -499,29 +727,101 @@ class EditorMixin:
                 text = str(row.get("text", ""))
                 if not pattern.search(text):
                     continue
-                new_text = pattern.sub(replace, text)
+                if var_regex.get():
+                    source_text = str(row.get("source_text", ""))
+                    new_text = self._apply_editor_regex_replace_all(
+                        pattern,
+                        text,
+                        replace,
+                        source_text=source_text,
+                        allow_zero_width=allow_zero_width_matches(),
+                    )
+                else:
+                    new_text = pattern.sub(replace, text)
                 if new_text != text:
                     self._apply_editor_value(key, new_text, record_history=True, clear_redo=False)
                     count += 1
-            if count == 0:
-                # Nothing replaced — remove the unused sentinel
-                if self._editor_undo_stack and self._editor_undo_stack[-1][0] == "__group__":
-                    self._editor_undo_stack.pop()
+            self._close_editor_undo_group(count)
             self._refresh_editor_preview()
+            build_matches()
             var_result.set(
-                self._t("replaced_rows_count_msg", default="Replaced {count} rows.").format(
-                    count=count
-                )
+                self._t("replaced_rows_count_msg", default="Replaced {count} rows.").format(count=count)
             )
-            self._log(f"[editor] bulk_replace: find={find!r} replace={replace!r} regex={use_regex} count={count}\n")
+            self._log(
+                f"[editor] bulk_replace: find={var_find.get()!r} replace={replace!r} regex={var_regex.get()} count={count}\n"
+            )
+
+        def close_dialog():
+            job = state.get("preview_job")
+            if job is not None:
+                try:
+                    dlg.after_cancel(job)
+                except Exception:
+                    pass
+            for attr in (
+                "_editor_search_dialog",
+                "_editor_search_find_var",
+                "_editor_search_find_entry",
+                "_editor_search_replace_var",
+                "_editor_search_replace_entry",
+            ):
+                setattr(self, attr, None)
+            dlg.destroy()
+
+        def focus_find_entry():
+            ent_find.focus_set()
+            ent_find.selection_range(0, "end")
+            return "break"
+
+        def focus_replace_entry():
+            ent_replace.focus_set()
+            ent_replace.selection_range(0, "end")
+            return "break"
 
         btn_frame = ttk.Frame(dlg)
         btn_frame.grid(row=6, column=0, columnspan=2, pady=(4, pad))
-        ttk.Button(btn_frame, text=self._t("run", default="Run Replacement"), command=do_replace).pack(side="left", padx=4)
-        ttk.Button(btn_frame, text=self._t("close_button", default="Close"), command=dlg.destroy).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text=self._t("editor_search_prev", default="前へ"), command=lambda: do_find_next(-1)).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text=self._t("editor_search_next", default="次へ"), command=lambda: do_find_next(1)).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text=self._t("editor_search_replace_one", default="置換"), command=do_replace_current).pack(side="left", padx=4)
+        ttk.Button(
+            btn_frame,
+            text=self._t("editor_search_replace_all", default="すべて置換"),
+            command=do_replace,
+        ).pack(side="left", padx=4)
+        ttk.Button(btn_frame, text=self._t("close_button", default="Close"), command=close_dialog).pack(side="left", padx=4)
 
         dlg.columnconfigure(1, weight=1)
-        ent_find.focus_set()
+        var_find.trace_add(
+            "write",
+            lambda *_: self._schedule_editor_search_preview_refresh(dlg, state, invalidate_matches, build_matches),
+        )
+        var_scope.trace_add(
+            "write",
+            lambda *_: self._schedule_editor_search_preview_refresh(dlg, state, invalidate_matches, build_matches),
+        )
+        var_case.trace_add(
+            "write",
+            lambda *_: self._schedule_editor_search_preview_refresh(dlg, state, invalidate_matches, build_matches),
+        )
+        var_regex.trace_add(
+            "write",
+            lambda *_: self._schedule_editor_search_preview_refresh(dlg, state, invalidate_matches, build_matches),
+        )
+        ent_find.bind("<Return>", lambda _e: (do_find_next(1), "break")[1])
+        ent_find.bind("<Shift-Return>", lambda _e: (do_find_next(-1), "break")[1])
+        ent_replace.bind("<Return>", lambda _e: (do_replace_current(), "break")[1])
+        dlg.bind("<Control-f>", lambda _e: focus_find_entry())
+        dlg.bind("<Control-F>", lambda _e: focus_find_entry())
+        dlg.bind("<Control-h>", lambda _e: focus_replace_entry())
+        dlg.bind("<Control-H>", lambda _e: focus_replace_entry())
+        dlg.bind("<F3>", lambda _e: (do_find_next(1), "break")[1])
+        dlg.bind("<Shift-F3>", lambda _e: (do_find_next(-1), "break")[1])
+        dlg.bind("<Escape>", lambda _e: (close_dialog(), "break")[1])
+        dlg.protocol("WM_DELETE_WINDOW", close_dialog)
+        if focus_replace:
+            ent_replace.focus_set()
+        else:
+            ent_find.focus_set()
         if pre_find:
             ent_find.select_range(0, "end")
 
@@ -579,7 +879,7 @@ class EditorMixin:
 
     def _open_snippet_manager(self) -> None:
         """CRUD dialog for managing snippets."""
-        snippets: List[Dict[str, str]] = getattr(self, "_editor_snippets", [])
+        snippets: list[dict[str, str]] = getattr(self, "_editor_snippets", [])
         if not hasattr(self, "_editor_snippets"):
             self._editor_snippets = snippets
 
@@ -900,9 +1200,9 @@ class EditorMixin:
         self._copy_editor_current_cell()
         return "break"
 
-    def _resolve_editor_target_xml_paths(self) -> List[Path]:
+    def _resolve_editor_target_xml_paths(self) -> list[Path]:
         translated_mod = self.var_translated_mod_dir.get().strip()
-        names: List[str] = []
+        names: list[str] = []
         if self._te_use_all_xml() and self._te_target_xml_all:
             names = list(self._te_target_xml_all)
         elif self.var_te_target_xml_name.get().strip():
@@ -910,7 +1210,7 @@ class EditorMixin:
         else:
             names = self._get_selected_te_xml_names()
 
-        paths: List[Path] = []
+        paths: list[Path] = []
         seen: set[str] = set()
         if translated_mod and names:
             for name in names:
@@ -929,45 +1229,143 @@ class EditorMixin:
                 paths.append(p)
         return paths
 
-    def _filtered_editor_rows(self) -> List[Dict[str, object]]:
+    def _schedule_editor_preview_refresh(self, *, delay_ms: int | None = None) -> None:
+        if delay_ms is None:
+            delay_ms = self._EDITOR_FILTER_DEBOUNCE_MS
+        job = getattr(self, "_editor_filter_refresh_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._editor_filter_refresh_job = self.after(delay_ms, self._run_scheduled_editor_preview_refresh)
+
+    def _run_scheduled_editor_preview_refresh(self) -> None:
+        self._editor_filter_refresh_job = None
+        self._refresh_editor_preview()
+
+    def _schedule_editor_stats_refresh(self, filtered_count: int, total_count: int) -> None:
+        job = getattr(self, "_editor_stats_refresh_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        generation = int(getattr(self, "_editor_refresh_generation", 0))
+        self._editor_stats_refresh_job = self.after_idle(
+            lambda: self._run_editor_stats_refresh(generation, filtered_count, total_count)
+        )
+
+    def _run_editor_stats_refresh(self, generation: int, filtered_count: int, total_count: int) -> None:
+        self._editor_stats_refresh_job = None
+        if generation != int(getattr(self, "_editor_refresh_generation", 0)):
+            return
+        undo_count = sum(1 for e in self._editor_undo_stack if not self._is_editor_group_marker(e[0]))
+        redo_count = sum(1 for e in self._editor_redo_stack if not self._is_editor_group_marker(e[0]))
+        heavy_suffix = ""
+        if filtered_count >= self._EDITOR_TREEVIEW_HEAVY_ROWS:
+            heavy_suffix = "  treeview: heavy"
+        self.var_editor_status.set(
+            f"rows: {filtered_count}/{total_count}  dirty: {len(self._editor_dirty_values)}  "
+            f"undo: {undo_count}  redo: {redo_count}{heavy_suffix}"
+        )
+        all_rows = self._editor_rows_all
+        if not total_count:
+            self.var_editor_progress.set("")
+            return
+        cnt: dict[str, int] = {}
+        for r in all_rows:
+            cnt[str(r.get("status", ""))] = cnt.get(str(r.get("status", "")), 0) + 1
+
+        def _pct(v: int) -> str:
+            return f"{v/total_count*100:.0f}%"
+
+        parts = []
+        for key_st, label in (
+            ("same", self._t("status_same_label", default="Same")),
+            ("skipped", self._t("status_skipped_label", default="Skipped")),
+            ("untranslated", self._t("status_untranslated_label", default="Untranslated")),
+            ("blank_target", self._t("status_blank_target_label", default="Blank Target")),
+            ("different", self._t("status_different_label", default="Different")),
+            ("missing_source", self._t("status_missing_source_label", default="Source Missing")),
+            ("missing_target", self._t("status_missing_target_label", default="Target Missing")),
+        ):
+            v = cnt.get(key_st, 0)
+            parts.append(f"{label}:{v}({_pct(v)})")
+        self.var_editor_progress.set(
+            "  ".join(parts)
+            + "  "
+            + self._t("total_count_label", default="Total:{count}").format(count=total_count)
+        )
+
+    def _editor_row_filter_score(
+        self,
+        row: dict[str, object],
+        include_terms: list[str],
+        exclude_terms: list[str],
+        include_status: set[str],
+        exclude_status: set[str],
+        threshold: float,
+    ) -> float | None:
+        status = str(row.get("status", "")).strip().lower()
+        if include_status and status not in include_status:
+            return None
+        if exclude_status and status in exclude_status:
+            return None
+        haystacks = [
+            str(row.get("file_name", "")),
+            str(row.get("sid", "")),
+            str(row.get("source_text", "")),
+            str(row.get("text", "")),
+            str(row.get("status", "")),
+        ]
+        include_scores: list[float] = []
+        for term in include_terms:
+            score = best_text_score(term, haystacks)
+            if score < threshold:
+                return None
+            include_scores.append(score)
+        for term in exclude_terms:
+            if best_text_score(term, haystacks) >= threshold:
+                return None
+        if not include_terms:
+            return 0.0
+        return sum(include_scores) / float(len(include_scores))
+
+    def _filtered_editor_rows(self) -> list[dict[str, object]]:
         raw = self.var_editor_filter.get().strip()
-        needle, include_status, exclude_status = self._parse_editor_filter_query(raw)
-        if not needle and not include_status and not exclude_status:
+        include_terms, exclude_terms, include_status, exclude_status = self._parse_editor_filter_query(raw)
+        if not include_terms and not exclude_terms and not include_status and not exclude_status:
             return list(self._editor_rows_all)
         threshold = self._editor_fuzzy_threshold_value()
-        scored: List[Tuple[float, int, Dict[str, object]]] = []
-        filtered_only: List[Dict[str, object]] = []
+        scored: list[tuple[float, int, dict[str, object]]] = []
+        filtered_only: list[dict[str, object]] = []
         for row in self._editor_rows_all:
-            status = str(row.get("status", "")).strip().lower()
-            if include_status and status not in include_status:
+            score = self._editor_row_filter_score(
+                row,
+                include_terms,
+                exclude_terms,
+                include_status,
+                exclude_status,
+                threshold,
+            )
+            if score is None:
                 continue
-            if exclude_status and status in exclude_status:
-                continue
-            if not needle:
+            if not include_terms:
                 filtered_only.append(row)
                 continue
-            score = best_text_score(
-                needle,
-                [
-                    str(row.get("file_name", "")),
-                    str(row.get("sid", "")),
-                    str(row.get("source_text", "")),
-                    str(row.get("text", "")),
-                    str(row.get("status", "")),
-                ],
-            )
-            if score >= threshold:
-                scored.append((score, len(scored), row))
-        if not needle:
+            scored.append((score, len(scored), row))
+        if not include_terms:
             return filtered_only
         scored.sort(key=lambda x: (-x[0], x[1]))
         return [row for _, _, row in scored]
 
     @staticmethod
-    def _parse_editor_filter_query(raw: str) -> Tuple[str, set[str], set[str]]:
+    def _parse_editor_filter_query(raw: str) -> tuple[list[str], list[str], set[str], set[str]]:
         include_status: set[str] = set()
         exclude_status: set[str] = set()
-        free_tokens: List[str] = []
+        include_terms: list[str] = []
+        exclude_terms: list[str] = []
         for token in str(raw or "").split():
             t = token.strip()
             if not t:
@@ -988,31 +1386,32 @@ class EditorMixin:
                     else:
                         include_status.add(status)
                 continue
-            free_tokens.append(t)
-        return " ".join(free_tokens).strip(), include_status, exclude_status
+            if neg:
+                exclude_terms.append(core)
+            else:
+                include_terms.append(core)
+        return include_terms, exclude_terms, include_status, exclude_status
 
     def _refresh_editor_preview(self) -> None:
         selected_key = self._editor_selected_key
         rows = self._filtered_editor_rows()
+        self._editor_refresh_generation = int(getattr(self, "_editor_refresh_generation", 0)) + 1
         self.tv_editor.delete(*self.tv_editor.get_children())
         self._editor_iid_to_key = {}
+        self._editor_key_to_iid = {}
         for idx, row in enumerate(rows, start=1):
             key = str(row.get("key", ""))
-            sid_occ = f"{row.get('sid', '')}#{row.get('occurrence', 0)}"
-            source_disp = str(row.get("source_text", "")).replace("\n", "\\n")
-            target_disp = str(row.get("text", "")).replace("\n", "\\n")
-            status = str(row.get("status", ""))
-            changed = "*" if key in self._editor_dirty_values else ""
             iid = f"e{idx}"
-            tag = f"status_{status}" if status in ("untranslated", "skipped", "missing_target", "missing_source", "different") else ""
+            values, tag = self._editor_treeview_payload(row)
             self.tv_editor.insert(
                 "",
                 "end",
                 iid=iid,
-                values=(row.get("file_name", ""), sid_occ, source_disp, target_disp, status, changed),
+                values=values,
                 tags=(tag,) if tag else (),
             )
             self._editor_iid_to_key[iid] = key
+            self._editor_key_to_iid[key] = iid
 
         if selected_key:
             self._focus_editor_row_by_key(selected_key)
@@ -1024,43 +1423,37 @@ class EditorMixin:
                 self._editor_selected_key = self._editor_iid_to_key.get(first_iid, "")
 
         self._sync_editor_text_from_selected()
-        undo_count = sum(1 for e in self._editor_undo_stack if e[0] != "__group__")
-        redo_count = sum(1 for e in self._editor_redo_stack if e[0] != "__group__")
-        self.var_editor_status.set(
-            f"rows: {len(rows)}/{len(self._editor_rows_all)}  dirty: {len(self._editor_dirty_values)}  "
-            f"undo: {undo_count}  redo: {redo_count}"
+        self._schedule_editor_stats_refresh(len(rows), len(self._editor_rows_all))
+
+    def _editor_treeview_payload(self, row: dict[str, object]) -> tuple[tuple[object, ...], str]:
+        key = str(row.get("key", ""))
+        sid_occ = f"{row.get('sid', '')}#{row.get('occurrence', 0)}"
+        source_disp = str(row.get("source_text", "")).replace("\n", "\\n")
+        target_disp = str(row.get("text", "")).replace("\n", "\\n")
+        status = str(row.get("status", ""))
+        changed = "*" if key in self._editor_dirty_values else ""
+        tag = (
+            f"status_{status}"
+            if status in ("untranslated", "blank_target", "skipped", "missing_target", "missing_source", "different")
+            else ""
         )
-        # Progress dashboard
-        all_rows = self._editor_rows_all
-        total = len(all_rows)
-        if total:
-            cnt: Dict[str, int] = {}
-            for r in all_rows:
-                cnt[str(r.get("status", ""))] = cnt.get(str(r.get("status", "")), 0) + 1
-            def _pct(v: int) -> str:
-                return f"{v/total*100:.0f}%"
-            parts = []
-            for key_st, label in (
-            ("same", self._t("status_same_label", default="Same")),
-            ("skipped", self._t("status_skipped_label", default="Skipped")),
-            ("untranslated", self._t("status_untranslated_label", default="Untranslated")),
-            ("different", self._t("status_different_label", default="Different")),
-            ("missing_source", self._t("status_missing_source_label", default="Source Missing")),
-            ("missing_target", self._t("status_missing_target_label", default="Target Missing")),
-            ):
-                v = cnt.get(key_st, 0)
-                parts.append(f"{label}:{v}({_pct(v)})")
-            self.var_editor_progress.set(
-                "  ".join(parts)
-                + "  "
-            + self._t("total_count_label", default="Total:{count}").format(count=total)
-            )
-        else:
-            self.var_editor_progress.set("")
+        return (row.get("file_name", ""), sid_occ, source_disp, target_disp, status, changed), tag
+
+    def _refresh_editor_row_or_preview(self, key: str) -> bool:
+        if not key or self.var_editor_filter.get().strip():
+            return False
+        row = self._get_editor_row_by_key(key)
+        iid = self._editor_key_to_iid.get(key, "")
+        if row is None or not iid or not self.tv_editor.exists(iid):
+            return False
+        values, tag = self._editor_treeview_payload(row)
+        self.tv_editor.item(iid, values=values, tags=(tag,) if tag else ())
+        self._schedule_editor_stats_refresh(len(self._editor_rows_all), len(self._editor_rows_all))
+        return True
 
     def _editor_jump_untranslated(self, forward: bool = True) -> None:
-        """F3/Shift+F3: jump to next/prev untranslated or missing_target row."""
-        _JUMP_STATUSES = {"untranslated", "missing_target"}
+        """F3/Shift+F3: jump to next/prev untranslated, blank_target, or missing_target row."""
+        _JUMP_STATUSES = {"untranslated", "blank_target", "missing_target"}
         iids = list(self._editor_iid_to_key.keys())
         if not iids:
             return
@@ -1086,6 +1479,13 @@ class EditorMixin:
 
     def _focus_editor_row_by_key(self, key: str) -> None:
         if not key:
+            return
+        iid = self._editor_key_to_iid.get(key, "")
+        if iid and self.tv_editor.exists(iid):
+            self.tv_editor.selection_set(iid)
+            self.tv_editor.focus(iid)
+            self.tv_editor.see(iid)
+            self._editor_selected_key = key
             return
         for iid, mapped in self._editor_iid_to_key.items():
             if mapped != key:
@@ -1151,8 +1551,22 @@ class EditorMixin:
         sid = str(row.get("sid", ""))
         occ = int(row.get("occurrence", 0))
         changed = "*" if key in self._editor_dirty_values else "-"
-        self.var_editor_source_header.set(f"file: {file_name}  id: {sid}#{occ}")
-        self.var_editor_detail.set(f"{file_name}  {sid}#{occ}  status:{status}  dirty:{changed}")
+        xml_path = str(row.get("xml_path", ""))
+        src_path = None
+        src_info = getattr(self, "_editor_tgt_to_src_info", {}).get(xml_path)
+        if isinstance(src_info, tuple):
+            src_path = src_info[0]
+        source_file_name = Path(str(src_path)).name if src_path else "-"
+        target_file_name = file_name
+        if str(key).startswith("missing::"):
+            source_file_name = file_name
+            target_file_name = "-"
+        self.var_editor_source_header.set(
+            f"target: {target_file_name}  source: {source_file_name}  id: {sid}#{occ}"
+        )
+        self.var_editor_detail.set(
+            f"target:{target_file_name}  source:{source_file_name}  {sid}#{occ}  status:{status}  dirty:{changed}"
+        )
 
     @staticmethod
     def _is_format_only(text: str) -> bool:
@@ -1172,6 +1586,8 @@ class EditorMixin:
     def _derive_editor_status(source_text: str, target_text: str) -> str:
         if not source_text:
             return "missing_source"
+        if not str(target_text or "").strip():
+            return "blank_target"
         if source_text == target_text:
             # If the text is only format codes/parameters, it needs no translation
             stripped = re.sub(r"%[-+0-9.*]*[a-zA-Z]", "", source_text)
@@ -1261,8 +1677,10 @@ class EditorMixin:
         changed = self._flush_editor_buffer_to_selected(record_history=True, clear_redo=True)
 
         if changed:
-            self._refresh_editor_preview()
-            if new_key:
+            updated = self._refresh_editor_row_or_preview(prev_key)
+            if not updated:
+                self._refresh_editor_preview()
+            if new_key and not updated:
                 self._editor_suppress_select_event = True
                 try:
                     self._focus_editor_row_by_key(new_key)
@@ -1288,7 +1706,9 @@ class EditorMixin:
             self._sync_editor_text_from_selected()
             return
         self._editor_selected_key = key
-        self._refresh_editor_preview()
+        if not self._refresh_editor_row_or_preview(key):
+            self._refresh_editor_preview()
+        self._sync_editor_text_from_selected()
 
     def _on_editor_ctrl_s(self, _event=None):
         self.run_editor_apply_current()
@@ -1300,20 +1720,25 @@ class EditorMixin:
         self.run_editor_save_as_targets()
         return "break"
 
-    def _on_editor_ctrl_f(self, _event=None):
-        self.ent_editor_filter.focus_set()
-        self.ent_editor_filter.selection_range(0, "end")
+    def _on_editor_ctrl_f(self, event=None):
+        self._editor_bulk_replace_in_targets(self._editor_search_prefill_widget(event))
         return "break"
 
-    def _on_editor_ctrl_h(self, _event=None):
-        self._editor_bulk_replace_in_targets()
+    def _on_editor_ctrl_h(self, event=None):
+        self._editor_bulk_replace_in_targets(self._editor_search_prefill_widget(event), focus_replace=True)
+        return "break"
+
+    def _on_editor_ctrl_l(self, _event=None):
+        if hasattr(self, "ent_editor_filter"):
+            self.ent_editor_filter.focus_set()
+            self.ent_editor_filter.selection_range(0, "end")
         return "break"
 
     def _on_editor_ctrl_enter(self, _event=None):
         self.run_editor_apply_current()
         return "break"
 
-    def _get_current_editor_mt_row(self) -> Tuple[str, Dict[str, object]]:
+    def _get_current_editor_mt_row(self) -> tuple[str, dict[str, object]]:
         key = self._get_editor_selected_key() or self._editor_selected_key
         if not key:
             raise ValueError(self._t("edit_row_select_please_set", default="Select an editor row first!"))
@@ -1498,7 +1923,7 @@ class EditorMixin:
                 self.editor_text_menu.grab_release()
         return "break"
 
-    def _get_editor_row_by_key(self, key: str) -> Optional[Dict[str, object]]:
+    def _get_editor_row_by_key(self, key: str) -> dict[str, object | None]:
         for row in self._editor_rows_all:
             if str(row.get("key", "")) == key:
                 return row
@@ -1542,50 +1967,51 @@ class EditorMixin:
             self._editor_dirty_values[key] = new_text
         return True
 
-    def _push_editor_undo_group_start(self) -> None:
-        """Push a group-boundary sentinel onto the undo stack.
+    @staticmethod
+    def _is_editor_group_marker(key: str) -> bool:
+        return str(key) in {"__group_start__", "__group_end__"}
 
-        A subsequent ``run_editor_undo`` call will pop all entries back to and
-        including this sentinel in one step (grouped undo).
-        """
-        self._editor_undo_stack.append(("__group__", "", ""))
+    def _push_editor_undo_group_start(self) -> None:
+        """Start a grouped undo block for batch operations."""
+        self._editor_undo_stack.append(("__group_start__", "", ""))
         self._editor_redo_stack.clear()
+
+    def _close_editor_undo_group(self, applied_count: int) -> None:
+        if applied_count > 0:
+            self._editor_undo_stack.append(("__group_end__", "", ""))
+            return
+        if self._editor_undo_stack and self._editor_undo_stack[-1][0] == "__group_start__":
+            self._editor_undo_stack.pop()
 
     def run_editor_undo(self):
         self._cancel_editor_auto_apply_job()
         self._cancel_editor_inline_edit()
         if not self._editor_undo_stack:
             return
-        # Check whether the top is a grouped batch (preceded by a __group__ sentinel).
-        # Pop everything from the sentinel up to the current top.
         top = self._editor_undo_stack[-1]
-        if top[0] == "__group__":
-            # Empty group sentinel — just discard it
+        if top[0] == "__group_start__":
             self._editor_undo_stack.pop()
             self._refresh_editor_preview()
             return
-
-        # Collect the batch: entries since (but not including) the nearest sentinel
-        batch: List[Tuple[str, str, str]] = []
-        tmp = list(self._editor_undo_stack)
-        while tmp and tmp[-1][0] != "__group__":
-            batch.append(tmp.pop())
-        has_sentinel = bool(tmp and tmp[-1][0] == "__group__")
-        if has_sentinel:
-            # It's a grouped batch — undo all of them at once
-            tmp.pop()  # remove sentinel
-            self._editor_undo_stack = tmp
+        if top[0] == "__group_end__":
+            self._editor_undo_stack.pop()
+            batch: list[tuple[str, str, str]] = []
+            while self._editor_undo_stack and self._editor_undo_stack[-1][0] != "__group_start__":
+                batch.append(self._editor_undo_stack.pop())
+            if self._editor_undo_stack and self._editor_undo_stack[-1][0] == "__group_start__":
+                self._editor_undo_stack.pop()
             last_key = ""
             for key, old_text, new_text in batch:
                 if self._apply_editor_value(key, old_text, record_history=False):
                     self._editor_redo_stack.append((key, old_text, new_text))
                 last_key = key
-            # Push a redo-group sentinel for symmetric redo
-            self._editor_redo_stack.append(("__group__", "", ""))
+            if batch:
+                self._editor_redo_stack.append(("__group_start__", "", ""))
+                self._editor_redo_stack.extend(reversed(batch))
+                self._editor_redo_stack.append(("__group_end__", "", ""))
             if last_key:
                 self._editor_selected_key = last_key
         else:
-            # Single entry (no group sentinel above) — undo just the top
             key, old_text, new_text = self._editor_undo_stack.pop()
             if self._apply_editor_value(key, old_text, record_history=False):
                 self._editor_redo_stack.append((key, old_text, new_text))
@@ -1598,25 +2024,26 @@ class EditorMixin:
         if not self._editor_redo_stack:
             return
         top = self._editor_redo_stack[-1]
-        if top[0] == "__group__":
+        if top[0] == "__group_start__":
             self._editor_redo_stack.pop()
             self._refresh_editor_preview()
             return
-
-        batch: List[Tuple[str, str, str]] = []
-        tmp = list(self._editor_redo_stack)
-        while tmp and tmp[-1][0] != "__group__":
-            batch.append(tmp.pop())
-        has_sentinel = bool(tmp and tmp[-1][0] == "__group__")
-        if has_sentinel:
-            tmp.pop()
-            self._editor_redo_stack = tmp
+        if top[0] == "__group_end__":
+            self._editor_redo_stack.pop()
+            batch: list[tuple[str, str, str]] = []
+            while self._editor_redo_stack and self._editor_redo_stack[-1][0] != "__group_start__":
+                batch.append(self._editor_redo_stack.pop())
+            if self._editor_redo_stack and self._editor_redo_stack[-1][0] == "__group_start__":
+                self._editor_redo_stack.pop()
             last_key = ""
-            for key, old_text, new_text in batch:
+            for key, old_text, new_text in reversed(batch):
                 if self._apply_editor_value(key, new_text, record_history=False):
                     self._editor_undo_stack.append((key, old_text, new_text))
                 last_key = key
-            self._editor_undo_stack.append(("__group__", "", ""))
+            if batch:
+                self._editor_undo_stack.append(("__group_start__", "", ""))
+                self._editor_undo_stack.extend(reversed(batch))
+                self._editor_undo_stack.append(("__group_end__", "", ""))
             if last_key:
                 self._editor_selected_key = last_key
         else:

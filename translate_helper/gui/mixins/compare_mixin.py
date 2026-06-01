@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 from tkinter import messagebox
-from typing import List
 
 from ...ui_poc.benchmark import run_compare_benchmark
 from ...ui_poc.compare_data import collect_compare_rows_from_mods, filter_rows as filter_poc_rows

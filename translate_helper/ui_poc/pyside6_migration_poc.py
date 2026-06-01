@@ -1,18 +1,14 @@
-from __future__ import annotations
 
 import argparse
 import sys
-from typing import List, Optional
 
 from .compare_data import POCCompareRow, collect_compare_rows_from_mods
-
 
 def _short_text(text: str, limit: int = 140) -> str:
     s = (text or "").replace("\r", " ").replace("\n", " ")
     if len(s) <= limit:
         return s
     return s[: limit - 3] + "..."
-
 
 def _derive_status(source_text: str, target_text: str) -> str:
     if not source_text and target_text:
@@ -22,7 +18,6 @@ def _derive_status(source_text: str, target_text: str) -> str:
     if source_text == target_text:
         return "same"
     return "different"
-
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="PySide6 staged migration PoC (list -> editor)")
@@ -35,8 +30,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--fetch-step", type=int, default=1000)
     return p
 
-
-def run(argv: Optional[List[str]] = None) -> int:
+def run(argv: list[str | None] = None) -> int:
     try:
         from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, Qt, QSortFilterProxyModel
         from PySide6.QtWidgets import (
@@ -70,7 +64,7 @@ def run(argv: Optional[List[str]] = None) -> int:
     class CompareTableModel(QAbstractTableModel):
         headers = ["file", "id#idx", "source", "target", "status"]
 
-        def __init__(self, data: List[POCCompareRow], fetch_step: int):
+        def __init__(self, data: list[POCCompareRow], fetch_step: int):
             super().__init__()
             self._rows = data
             self._step = max(100, fetch_step)
@@ -115,7 +109,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             self.beginInsertRows(QModelIndex(), start, self._visible - 1)
             self.endInsertRows()
 
-        def row_at(self, row: int) -> Optional[POCCompareRow]:
+        def row_at(self, row: int) -> POCCompareRow | None:
             if row < 0 or row >= self._visible:
                 return None
             return self._rows[row]
@@ -145,7 +139,7 @@ def run(argv: Optional[List[str]] = None) -> int:
             m = self.sourceModel()
             if m is None:
                 return True
-            values: List[str] = []
+            values: list[str] = []
             for c in range(5):
                 i = m.index(source_row, c, source_parent)
                 values.append(str(m.data(i, Qt.DisplayRole) or "").lower())
@@ -231,7 +225,6 @@ def run(argv: Optional[List[str]] = None) -> int:
     mw.show()
     app.exec()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(run(sys.argv[1:]))

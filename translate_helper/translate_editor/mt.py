@@ -1,13 +1,16 @@
-from __future__ import annotations
-
 import json
 import urllib.parse
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Protocol, Sequence, Tuple
+from typing import Protocol
 
 from lxml import etree as ET
+try:
+    import deepl
+except Exception:  # pragma: no cover - optional dependency at runtime
+    deepl = None  # type: ignore[assignment]
 
 from ..core.i18n import LocalizedError
 from ..core.xml import find_language, iter_entries_with_id, load_tree, write_tree
@@ -29,14 +32,14 @@ class MTProviderConfig:
 class MTProvider(Protocol):
     def translate_batch(
         self, texts: Sequence[str], source_lang: str, target_lang: str
-    ) -> List[str]:
+    ) -> list[str]:
         ...
 
 
 class MockProvider:
     def translate_batch(
         self, texts: Sequence[str], source_lang: str, target_lang: str
-    ) -> List[str]:
+    ) -> list[str]:
         return [f"[{source_lang}->{target_lang}] {t}" for t in texts]
 
 
@@ -53,8 +56,8 @@ class OpenAIProvider:
 
     def translate_batch(
         self, texts: Sequence[str], source_lang: str, target_lang: str
-    ) -> List[str]:
-        out: List[str] = []
+    ) -> list[str]:
+        out: list[str] = []
         for t in texts:
             prompt = (
                 "You are a translation engine. Return only translated text.\n"
@@ -113,53 +116,53 @@ class DeepLProvider:
                 "deepl_api_key_missing",
                 default="DeepL API key が未指定です",
             )
+        if deepl is None:
+            raise LocalizedError(
+                "deepl_sdk_missing",
+                default="DeepL Python SDK is not installed. Run: pip install deepl",
+            )
         self._api_key = api_key
-        self._base = (base_url or "https://api-free.deepl.com").rstrip("/")
+        self._base = (base_url or "").rstrip("/")
+        self._translator = deepl.Translator(
+            self._api_key,
+            server_url=self._base or None,
+        )
 
     def translate_batch(
         self, texts: Sequence[str], source_lang: str, target_lang: str
-    ) -> List[str]:
+    ) -> list[str]:
         if not texts:
             return []
-        payload = {
-            "text": list(texts),
-            "target_lang": target_lang.upper(),
-            "source_lang": source_lang.upper(),
-        }
-        req = urllib.request.Request(
-            url=f"{self._base}/v2/translate",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"DeepL-Auth-Key {self._api_key}",
-            },
-            method="POST",
-        )
+        source_code = _to_deepl_source_lang(source_lang)
+        target_code = _to_deepl_target_lang(target_lang)
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            msg = e.read().decode("utf-8", errors="replace")
-            raise LocalizedError(
-                "deepl_api_error",
-                default="DeepL API error: {code} {message}",
-                code=e.code,
-                message=msg,
-            ) from e
-        except urllib.error.URLError as e:
+            result = self._translator.translate_text(
+                list(texts),
+                source_lang=source_code or None,
+                target_lang=target_code,
+            )
+        except deepl.ConnectionException as e:
             raise LocalizedError(
                 "deepl_api_unreachable",
                 default="DeepL API unreachable: {message}",
                 message=e,
             ) from e
+        except deepl.DeepLException as e:
+            raise LocalizedError(
+                "deepl_api_error",
+                default="DeepL API error: {code} {message}",
+                code=type(e).__name__,
+                message=e,
+            ) from e
 
         try:
-            return [str(item["text"]) for item in body["translations"]]
+            results = result if isinstance(result, list) else [result]
+            return [str(item.text) for item in results]
         except Exception as e:
             raise LocalizedError(
                 "deepl_response_parse_error",
                 default="DeepL response parse error: {body}",
-                body=body,
+                body=result,
             ) from e
 
 
@@ -175,13 +178,13 @@ class GoogleAppsScriptProvider:
 
     def translate_batch(
         self, texts: Sequence[str], source_lang: str, target_lang: str
-    ) -> List[str]:
+    ) -> list[str]:
         if not str(source_lang or "").strip() or not str(target_lang or "").strip():
             raise LocalizedError(
                 "gas_source_target_lang_empty",
                 default="GAS source/target language is empty",
             )
-        out: List[str] = []
+        out: list[str] = []
         for t in texts:
             params = urllib.parse.urlencode(
                 {
@@ -224,13 +227,13 @@ def apply_machine_translation_to_target(
     target_file: str,
     target_lang: str,
     provider_config: MTProviderConfig,
-    out_file: Optional[str] = None,
+    out_file: str | None = None,
     overwrite_non_empty: bool = False,
-    limit: Optional[int] = None,
+    limit: int | None = None,
     progress_cb=None,
     error_cb=None,
-) -> Tuple[int, int, str]:
-    provider = _build_provider(provider_config)
+) -> tuple[int, int, str]:
+    provider = build_mt_provider(provider_config)
 
     src_tree = load_tree(source_file)
     src_lang_el = find_language(src_tree.getroot(), source_lang)
@@ -244,7 +247,7 @@ def apply_machine_translation_to_target(
     tgt_lang_el = find_language(tgt_tree.getroot(), target_lang)
     tgt_entries = list(iter_entries_with_id(tgt_lang_el))
 
-    planned: List[Tuple[ET._Element, str]] = []
+    planned: list[tuple[ET._Element, str]] = []
     seen_idx: dict[str, int] = {}
     for entry in tgt_entries:
         sid = entry.get("id")
@@ -301,7 +304,7 @@ def apply_machine_translation_to_target(
     return translated_count, failed_count, str(dest)
 
 
-def _build_provider(cfg: MTProviderConfig) -> MTProvider:
+def build_mt_provider(cfg: MTProviderConfig) -> MTProvider:
     name = cfg.provider.strip().lower()
     if name == "openai":
         return OpenAIProvider(api_key=cfg.api_key.strip(), model=cfg.model, base_url=cfg.base_url)
@@ -395,13 +398,86 @@ def _preview_text(text: str, max_len: int = 220) -> str:
     return t[:max_len] + "..."
 
 
+def _to_deepl_source_lang(lang: str) -> str:
+    return _to_deepl_lang_code(lang, target=False)
+
+
+def _to_deepl_target_lang(lang: str) -> str:
+    return _to_deepl_lang_code(lang, target=True)
+
+
+def _to_deepl_lang_code(lang: str, *, target: bool) -> str:
+    base = str(lang or "").strip().lower().replace("_", "-")
+    if not base:
+        return ""
+    source_aliases = {
+        "english": "EN",
+        "en": "EN",
+        "en-us": "EN",
+        "en-gb": "EN",
+        "japanese": "JA",
+        "ja": "JA",
+        "jp": "JA",
+        "koreana": "KO",
+        "korean": "KO",
+        "ko": "KO",
+        "kr": "KO",
+        "french": "FR",
+        "fr": "FR",
+        "german": "DE",
+        "de": "DE",
+        "spanish": "ES",
+        "es": "ES",
+        "italian": "IT",
+        "it": "IT",
+        "russian": "RU",
+        "ru": "RU",
+        "portuguese": "PT",
+        "pt": "PT",
+        "pt-pt": "PT",
+        "pt-br": "PT",
+        "schinese": "ZH",
+        "tchinese": "ZH",
+        "zh": "ZH",
+        "zh-cn": "ZH",
+        "zh-tw": "ZH",
+        "zh-hans": "ZH",
+        "zh-hant": "ZH",
+    }
+    target_aliases = dict(source_aliases)
+    target_aliases.update(
+        {
+            "english": "EN-US",
+            "en": "EN-US",
+            "en-us": "EN-US",
+            "en-gb": "EN-GB",
+            "portuguese": "PT-PT",
+            "pt": "PT-PT",
+            "pt-pt": "PT-PT",
+            "pt-br": "PT-BR",
+            "schinese": "ZH-HANS",
+            "zh-cn": "ZH-HANS",
+            "zh-hans": "ZH-HANS",
+            "tchinese": "ZH-HANT",
+            "zh-tw": "ZH-HANT",
+            "zh-hant": "ZH-HANT",
+        }
+    )
+    mapped = (target_aliases if target else source_aliases).get(base)
+    if mapped:
+        return mapped
+    if len(base) in (2, 5, 7) and all(ch.isalpha() or ch == "-" for ch in base):
+        return base.upper()
+    return str(lang or "").strip().upper()
+
+
 def test_mt_provider_translation(
     provider_config: MTProviderConfig,
     text: str = "Hello",
     source_lang: str = "en",
     target_lang: str = "ja",
 ) -> str:
-    provider = _build_provider(provider_config)
+    provider = build_mt_provider(provider_config)
     result = provider.translate_batch([text], source_lang=source_lang, target_lang=target_lang)
     if not result:
         raise LocalizedError(

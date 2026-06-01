@@ -1,13 +1,11 @@
-from __future__ import annotations
-
 from collections import defaultdict
-from typing import Dict, Iterable, List
+from collections.abc import Iterable
 
 from lxml import etree as ET
 
 
 def find_language(root: ET._Element, lang_id: str) -> ET._Element:
-    el = root.xpath(f".//language[@id='{lang_id}']")
+    el = root.xpath(".//language[@id=$lang_id]", lang_id=lang_id)
     if not el:
         raise ValueError(f"language id='{lang_id}' not found")
     return el[0]
@@ -26,7 +24,7 @@ def build_ids_set(lang_el: ET._Element) -> set[str]:
     return ids
 
 
-def build_texts_by_id_in_order(lang_el: ET._Element) -> Dict[str, List[str]]:
+def build_texts_by_id_in_order(lang_el: ET._Element) -> dict[str, list[str]]:
     mapping = defaultdict(list)
     for entry in iter_entries_with_id(lang_el):
         sid = entry.get("id")

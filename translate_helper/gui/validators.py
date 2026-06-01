@@ -1,7 +1,5 @@
-from __future__ import annotations
-
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Tuple
 
 from ..core.i18n import LocalizedError
 
@@ -33,7 +31,7 @@ def infer_mod_dirs_if_empty(
     source_xml_path: str,
     translated_mod_dir: str,
     source_mod_dir: str,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     translated_mod = translated_mod_dir.strip()
     source_mod = source_mod_dir.strip()
 
@@ -49,7 +47,7 @@ def validate_common_inputs(
     target_lang: str,
     source_file: str,
     source_lang: str,
-) -> Tuple[str, str, str, str]:
+) -> tuple[str, str, str, str]:
     tgt = target_file.strip()
     src = source_file.strip()
     tgt_lang = target_lang.strip()
@@ -85,7 +83,7 @@ def validate_autocp_inputs(
     source_mod_dir: str,
     target_xml_path: str = "",
     source_xml_path: str = "",
-) -> Tuple[str, str, str]:
+) -> tuple[str, str, str]:
     dd = dd_root.strip()
     translated_mod, source_mod = infer_mod_dirs_if_empty(
         target_xml_path, source_xml_path, translated_mod_dir, source_mod_dir
@@ -133,7 +131,7 @@ def validate_autocp_inputs(
     return dd, translated_mod, source_mod
 
 
-def validate_localization_xml_dir(mod_dir: str, label: str) -> Tuple[Path, List[Path]]:
+def validate_localization_xml_dir(mod_dir: str, label: str) -> tuple[Path, list[Path]]:
     mod_path = Path(mod_dir.strip())
     if not mod_path.exists() or not mod_path.is_dir():
         raise ValidationError(

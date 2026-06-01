@@ -1,10 +1,7 @@
 """Insert missing target entries into the target XML at source-order positions."""
-from __future__ import annotations
-
 import shutil
 from copy import deepcopy
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 from lxml import etree as ET
 
@@ -12,7 +9,7 @@ from ...core.xml import find_language, iter_entries_with_id, load_tree, write_tr
 
 
 # (sid, occurrence) pair identifying one entry
-_EntryKey = Tuple[str, int]
+_EntryKey = tuple[str, int]
 
 
 def insert_missing_target_entries(
@@ -20,11 +17,11 @@ def insert_missing_target_entries(
     source_file: str,
     target_lang: str,
     source_lang: str,
-    entries_to_insert: Optional[Set[_EntryKey]] = None,
+    entries_to_insert: set[_EntryKey] | None = None,
     *,
     backup: bool = True,
-    out_file: Optional[str] = None,
-) -> Tuple[int, List[str]]:
+    out_file: str | None = None,
+) -> tuple[int, list[str]]:
     """Insert missing entries into *target_file* at source-order positions.
 
     Parameters
@@ -47,8 +44,8 @@ def insert_missing_target_entries(
     tgt_lang_el = find_language(tgt_tree.getroot(), target_lang)
 
     # Build source ordered entries
-    src_ordered: List[Tuple[str, int, ET._Element]] = []
-    _src_seen: Dict[str, int] = {}
+    src_ordered: list[tuple[str, int, ET._Element]] = []
+    _src_seen: dict[str, int] = {}
     for entry in iter_entries_with_id(src_lang_el):
         sid = str(entry.get("id") or "").strip()
         if not sid:
@@ -57,10 +54,10 @@ def insert_missing_target_entries(
         src_ordered.append((sid, _src_seen[sid], entry))
 
     # Build target entry count per (sid, occ)
-    tgt_present: Set[_EntryKey] = set()
-    _tgt_seen: Dict[str, int] = {}
+    tgt_present: set[_EntryKey] = set()
+    _tgt_seen: dict[str, int] = {}
     # Also track the actual lxml elements for position lookup
-    tgt_entry_elements: List[Tuple[_EntryKey, ET._Element]] = []
+    tgt_entry_elements: list[tuple[_EntryKey, ET._Element]] = []
     for entry in iter_entries_with_id(tgt_lang_el):
         sid = str(entry.get("id") or "").strip()
         if not sid:
@@ -71,12 +68,12 @@ def insert_missing_target_entries(
         tgt_entry_elements.append((key, entry))
 
     # Build a quick index: _EntryKey → element (first occurrence wins for position)
-    tgt_key_to_el: Dict[_EntryKey, ET._Element] = {k: el for k, el in tgt_entry_elements}
+    tgt_key_to_el: dict[_EntryKey, ET._Element] = {k: el for k, el in tgt_entry_elements}
 
     # Determine which entries to insert
     if entries_to_insert is None:
         to_insert = set()
-        _chk_seen: Dict[str, int] = {}
+        _chk_seen: dict[str, int] = {}
         for sid, occ, _ in src_ordered:
             if (sid, occ) not in tgt_present:
                 to_insert.add((sid, occ))
@@ -86,12 +83,12 @@ def insert_missing_target_entries(
     if not to_insert:
         return 0, []
 
-    warnings: List[str] = []
+    warnings: list[str] = []
     inserted = 0
 
     # Process source entries in order; insert each missing one right after
     # the most recent preceding target element (anchor).
-    anchor_el: Optional[ET._Element] = None  # last target element we've passed
+    anchor_el: ET._Element | None = None  # last target element we've passed
 
     for sid, occ, src_el in src_ordered:
         key: _EntryKey = (sid, occ)

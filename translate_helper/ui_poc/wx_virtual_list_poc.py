@@ -1,18 +1,14 @@
-from __future__ import annotations
 
 import argparse
 import sys
-from typing import List
 
 from .compare_data import POCCompareRow, collect_compare_rows_from_mods, filter_rows
-
 
 def _short_text(text: str, limit: int = 90) -> str:
     s = (text or "").replace("\r", " ").replace("\n", " ")
     if len(s) <= limit:
         return s
     return s[: limit - 3] + "..."
-
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="wxPython LC_VIRTUAL compare list PoC")
@@ -24,8 +20,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--per-file-limit", type=int, default=3000)
     return p
 
-
-def run(argv: List[str] | None = None) -> int:
+def run(argv: list[str] | None = None) -> int:
     try:
         import wx
     except Exception:
@@ -50,9 +45,9 @@ def run(argv: List[str] | None = None) -> int:
             self.InsertColumn(2, "source", width=380)
             self.InsertColumn(3, "target", width=380)
             self.InsertColumn(4, "status", width=120)
-            self._rows: List[POCCompareRow] = []
+            self._rows: list[POCCompareRow] = []
 
-        def set_rows(self, data: List[POCCompareRow]) -> None:
+        def set_rows(self, data: list[POCCompareRow]) -> None:
             self._rows = data
             self.SetItemCount(len(data))
             self.Refresh()
@@ -104,7 +99,6 @@ def run(argv: List[str] | None = None) -> int:
     frame.Show()
     app.MainLoop()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(run(sys.argv[1:]))

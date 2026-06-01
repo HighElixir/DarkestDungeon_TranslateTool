@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 from ...core.xml import build_ids_set, find_language, iter_entries_with_id, load_tree
 
@@ -11,8 +8,8 @@ def do_common(
     source_lang: str,
     target_file: str,
     target_lang: str,
-    out_path: Optional[str] = None,
-) -> Tuple[int, List[str]]:
+    out_path: str | None = None,
+) -> tuple[int, list[str]]:
     src_tree = load_tree(source_file)
     src_lang_el = find_language(src_tree.getroot(), source_lang)
     src_ids = build_ids_set(src_lang_el)
@@ -20,7 +17,7 @@ def do_common(
     tgt_tree = load_tree(target_file)
     tgt_lang_el = find_language(tgt_tree.getroot(), target_lang)
 
-    common_ids: List[str] = []
+    common_ids: list[str] = []
     seen = set()
     for entry in iter_entries_with_id(tgt_lang_el):
         sid = entry.get("id")

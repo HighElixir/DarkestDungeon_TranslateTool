@@ -1,8 +1,6 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from collections.abc import Iterable, Sequence
 from xml.sax.saxutils import escape
 
 from lxml import etree as ET
@@ -23,8 +21,8 @@ class MemoryRow:
 
 def collect_memory_rows_from_xml(
     xml_path: str,
-    target_lang: Optional[str] = None,
-) -> Tuple[str, List[MemoryRow]]:
+    target_lang: str | None = None,
+) -> tuple[str, list[MemoryRow]]:
     tree = load_tree(xml_path)
     root = tree.getroot()
 
@@ -50,8 +48,8 @@ def collect_memory_rows_from_xml(
                 path=xml_path,
             )
 
-    rows: List[MemoryRow] = []
-    seen: Dict[str, int] = {}
+    rows: list[MemoryRow] = []
+    seen: dict[str, int] = {}
     file_name = Path(xml_path).name
 
     for entry in iter_entries_with_id(lang_el):
@@ -80,9 +78,9 @@ def collect_memory_rows_from_xml(
 
 def collect_memory_rows_from_mod_dir(
     mod_dir: str,
-    xml_names: Optional[Sequence[str]] = None,
-    target_lang: Optional[str] = None,
-) -> List[MemoryRow]:
+    xml_names: Sequence[str] | None = None,
+    target_lang: str | None = None,
+) -> list[MemoryRow]:
     mod = Path(mod_dir).resolve()
     loc = mod / "localization"
     if not loc.exists() or not loc.is_dir():
@@ -104,7 +102,7 @@ def collect_memory_rows_from_mod_dir(
             path=loc,
         )
 
-    all_rows: List[MemoryRow] = []
+    all_rows: list[MemoryRow] = []
     for p in xml_paths:
         if not p.exists():
             raise LocalizedError(
@@ -120,11 +118,11 @@ def collect_memory_rows_from_mod_dir(
 def collect_memory_rows_from_mod_pair(
     source_mod_dir: str,
     translated_mod_dir: str,
-    xml_names: Optional[Sequence[str]] = None,
-    source_lang: Optional[str] = None,
-    target_lang: Optional[str] = None,
+    xml_names: Sequence[str] | None = None,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
     skip_both_empty: bool = True,
-) -> List[MemoryRow]:
+) -> list[MemoryRow]:
     src_loc = _resolve_localization_dir(source_mod_dir)
     tgt_loc = _resolve_localization_dir(translated_mod_dir)
 
@@ -141,7 +139,7 @@ def collect_memory_rows_from_mod_pair(
             default="原語mod と 翻訳mod に共通のXMLがありません。\nそれぞれの localization フォルダを確認してください。",
         )
 
-    rows: List[MemoryRow] = []
+    rows: list[MemoryRow] = []
     for name in names:
         src_xml = src_loc / name
         tgt_xml = tgt_loc / name
@@ -166,15 +164,15 @@ def collect_memory_rows_from_mod_pair(
 def collect_memory_rows_from_xml_pair(
     source_xml: str,
     translated_xml: str,
-    source_lang: Optional[str] = None,
-    target_lang: Optional[str] = None,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
     skip_both_empty: bool = True,
-) -> List[MemoryRow]:
+) -> list[MemoryRow]:
     src_map = _build_texts_by_id_in_order(source_xml, lang_id=source_lang)
     tgt_lang, tgt_entries = _iter_target_entries(translated_xml, lang_id=target_lang)
 
-    rows: List[MemoryRow] = []
-    seen: Dict[str, int] = {}
+    rows: list[MemoryRow] = []
+    seen: dict[str, int] = {}
     file_name = Path(translated_xml).name
 
     for sid, target_text in tgt_entries:
@@ -205,7 +203,7 @@ def write_memory_tsv(
     include_header: bool = False,
 ) -> str:
     p = Path(out_path).resolve()
-    lines: List[str] = []
+    lines: list[str] = []
     if include_header:
         lines.append("source\ttarget")
     for r in rows:
@@ -226,7 +224,7 @@ def write_memory_tmx(
     src = source_lang.strip() or "en"
     p = Path(out_path).resolve()
 
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append('<?xml version="1.0" encoding="UTF-8"?>')
     lines.append('<tmx version="1.4">')
     lines.append(
@@ -280,7 +278,7 @@ def _resolve_localization_dir(mod_dir: str) -> Path:
     return loc
 
 
-def _pick_language(root: ET._Element, lang_id: Optional[str]) -> Tuple[str, ET._Element]:
+def _pick_language(root: ET._Element, lang_id: str | None) -> tuple[str, ET._Element]:
     if lang_id:
         el = find_language(root, lang_id)
         return lang_id, el
@@ -300,10 +298,10 @@ def _pick_language(root: ET._Element, lang_id: Optional[str]) -> Tuple[str, ET._
     return lid, el
 
 
-def _build_texts_by_id_in_order(xml_path: str, lang_id: Optional[str]) -> Dict[str, List[str]]:
+def _build_texts_by_id_in_order(xml_path: str, lang_id: str | None) -> dict[str, list[str]]:
     tree = load_tree(xml_path)
     _, lang_el = _pick_language(tree.getroot(), lang_id)
-    mapping: Dict[str, List[str]] = {}
+    mapping: dict[str, list[str]] = {}
     for entry in iter_entries_with_id(lang_el):
         sid = str(entry.get("id") or "").strip()
         if not sid:
@@ -312,10 +310,10 @@ def _build_texts_by_id_in_order(xml_path: str, lang_id: Optional[str]) -> Dict[s
     return mapping
 
 
-def _iter_target_entries(xml_path: str, lang_id: Optional[str]) -> Tuple[str, List[Tuple[str, str]]]:
+def _iter_target_entries(xml_path: str, lang_id: str | None) -> tuple[str, list[tuple[str, str]]]:
     tree = load_tree(xml_path)
     lid, lang_el = _pick_language(tree.getroot(), lang_id)
-    entries: List[Tuple[str, str]] = []
+    entries: list[tuple[str, str]] = []
     for entry in iter_entries_with_id(lang_el):
         sid = str(entry.get("id") or "").strip()
         if not sid:

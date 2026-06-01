@@ -1,11 +1,8 @@
-from __future__ import annotations
 
 import math
 import time
-from typing import Dict, List
 
 from .compare_data import POCCompareRow, collect_compare_rows_from_mods, filter_rows
-
 
 def run_compare_benchmark(
     *,
@@ -16,7 +13,7 @@ def run_compare_benchmark(
     target_rows: int = 100000,
     view_rows: int = 3000,
     per_file_limit: int = 6000,
-) -> Dict[str, object]:
+) -> dict[str, object]:
     started = time.perf_counter()
     rows = collect_compare_rows_from_mods(
         source_mod_dir=source_mod_dir,
@@ -31,7 +28,7 @@ def run_compare_benchmark(
         raise ValueError("benchmark rows are empty")
 
     expand_started = time.perf_counter()
-    expanded: List[POCCompareRow]
+    expanded: list[POCCompareRow]
     if len(rows) >= target_rows:
         expanded = rows[:target_rows]
     else:
@@ -54,7 +51,7 @@ def run_compare_benchmark(
     ]
     render_sec = time.perf_counter() - render_started
 
-    search_metrics: Dict[str, float] = {}
+    search_metrics: dict[str, float] = {}
     for q in ("missing", "buff", "stress"):
         t0 = time.perf_counter()
         _hits = filter_rows(expanded, q)

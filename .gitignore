@@ -27,6 +27,8 @@ htmlcov/
 # IDE / editor
 .vscode/
 .idea/
+.vs/
+*.pyproj
 *.sublime-project
 *.sublime-workspace
 

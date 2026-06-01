@@ -1,11 +1,8 @@
-from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List
 
 from ..translate_editor.compare import build_compare_rows
-
 
 @dataclass
 class POCCompareRow:
@@ -16,7 +13,6 @@ class POCCompareRow:
     target_text: str
     status: str
 
-
 def collect_compare_rows_from_mods(
     *,
     source_mod_dir: str,
@@ -25,7 +21,7 @@ def collect_compare_rows_from_mods(
     target_lang: str,
     max_rows: int = 20000,
     per_file_limit: int = 2000,
-) -> List[POCCompareRow]:
+) -> list[POCCompareRow]:
     src_loc = (Path(source_mod_dir).resolve() / "localization").resolve()
     tgt_loc = (Path(target_mod_dir).resolve() / "localization").resolve()
     if not src_loc.exists() or not src_loc.is_dir():
@@ -39,7 +35,7 @@ def collect_compare_rows_from_mods(
     if not common_names:
         raise ValueError("no common xml files found under localization")
 
-    rows: List[POCCompareRow] = []
+    rows: list[POCCompareRow] = []
     for xml_name in common_names:
         if len(rows) >= max_rows:
             break
@@ -66,12 +62,11 @@ def collect_compare_rows_from_mods(
             )
     return rows
 
-
-def filter_rows(rows: List[POCCompareRow], needle: str) -> List[POCCompareRow]:
+def filter_rows(rows: list[POCCompareRow], needle: str) -> list[POCCompareRow]:
     q = str(needle or "").strip().lower()
     if not q:
         return list(rows)
-    out: List[POCCompareRow] = []
+    out: list[POCCompareRow] = []
     for r in rows:
         if (
             q in r.file_name.lower()

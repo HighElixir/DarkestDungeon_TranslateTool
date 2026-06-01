@@ -1,7 +1,3 @@
-from __future__ import annotations
-
-from typing import Dict, Optional
-
 from ..gui.validators import validate_autocp_inputs
 from ..operations import run_autocp_localization
 
@@ -17,7 +13,7 @@ def run_translate_editor_autocp(
     progress_cb=None,
     exe_timeout_sec: int = 180,
     keep_injected_colours: bool = True,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     dd_root, translated_mod_dir, source_mod_dir = validate_autocp_inputs(
         dd_root=dd_root,
         translated_mod_dir=translated_mod_dir,

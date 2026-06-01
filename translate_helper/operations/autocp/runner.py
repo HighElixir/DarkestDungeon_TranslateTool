@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import shutil
 import subprocess
 import re
@@ -7,12 +5,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable
 
 from ...core.i18n import LocalizedError
 from .fs_utils import clean_loc2_files, ensure_dir, is_workshop_path
 
-ProgressCb = Optional[Callable[[int, int, str], None]]
+ProgressCb = Callable[[int, int, str], None] | None
 
 
 def _unique_stash_path(stash_dir: Path, original_name: str) -> Path:
@@ -29,12 +27,11 @@ def _inject_resources_colours_to_source_mod(
     source_mod: Path,
     *,
     keep_injected_colours: bool,
-) -> Tuple[Path, Optional[Path]]:
+) -> tuple[Path, Path | None]:
     src_colours = (_project_root_dir() / "resources" / "colours").resolve()
     if not src_colours.exists() or not src_colours.is_dir():
         raise LocalizedError(
             "autocp_resources_colours_not_found",
-            default="resources/colours が見つかりません: {path}",
             path=src_colours,
         )
 
@@ -43,7 +40,7 @@ def _inject_resources_colours_to_source_mod(
         shutil.copytree(src_colours, dst_colours, dirs_exist_ok=True)
         return dst_colours, None
 
-    backup: Optional[Path] = None
+    backup: Path | None = None
     if dst_colours.exists():
         backup = (source_mod / f"colours.autocp_bak.{uuid.uuid4().hex}").resolve()
         dst_colours.rename(backup)
@@ -51,7 +48,7 @@ def _inject_resources_colours_to_source_mod(
     return dst_colours, backup
 
 
-def _loc2_name_candidates(target_lang: str) -> List[str]:
+def _loc2_name_candidates(target_lang: str) -> list[str]:
     base = str(target_lang or "").strip()
     key = base.lower()
     aliases = {
@@ -75,7 +72,7 @@ def _loc2_name_candidates(target_lang: str) -> List[str]:
         "zh-cn": ["schinese", "zh-cn", "zh_cn"],
         "zh_cn": ["schinese", "zh_cn", "zh-cn"],
     }
-    names: List[str] = []
+    names: list[str] = []
     for token in aliases.get(key, [base or "japanese", "japanese"]):
         t = str(token or "").strip()
         if not t:
@@ -182,7 +179,7 @@ def _write_autocp_stream_logs(
     reason: str,
     stdout: str,
     stderr: str,
-) -> Tuple[Path, Path]:
+) -> tuple[Path, Path]:
     log_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     token = uuid.uuid4().hex[:8]
@@ -207,7 +204,7 @@ def _contains_prompt_wait(text: str) -> bool:
     return any(n in t for n in needles)
 
 
-def _extract_error_hint(stdout: str, stderr: str, cwd: Path) -> Tuple[str, str, str]:
+def _extract_error_hint(stdout: str, stderr: str, cwd: Path) -> tuple[str, str, str]:
     blob = f"{stdout or ''}\n{stderr or ''}"
     lines = [ln.strip() for ln in blob.splitlines() if ln.strip()]
     first_error = ""
@@ -251,7 +248,7 @@ def _extract_error_hint(stdout: str, stderr: str, cwd: Path) -> Tuple[str, str, 
     return first_error, hint_xml, hint_line
 
 
-def _execute_localization(exe_path: Path, cwd: Path, timeout_sec: int) -> Tuple[int, str, str, float]:
+def _execute_localization(exe_path: Path, cwd: Path, timeout_sec: int) -> tuple[int, str, str, float]:
     started = time.perf_counter()
     proc = subprocess.Popen(
         [str(exe_path)],
@@ -264,14 +261,14 @@ def _execute_localization(exe_path: Path, cwd: Path, timeout_sec: int) -> Tuple[
         errors="replace",
         bufsize=1,
     )
-    out_chunks: List[str] = []
-    err_chunks: List[str] = []
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
     wait_detected = False
     timed_out = False
     out_lock = threading.Lock()
     err_lock = threading.Lock()
 
-    def _reader(stream, sink: List[str], lock: threading.Lock) -> None:
+    def _reader(stream, sink: list[str], lock: threading.Lock) -> None:
         try:
             while True:
                 line = stream.readline()
@@ -354,7 +351,7 @@ def run_autocp_localization(
     progress_cb: ProgressCb = None,
     exe_timeout_sec: int = 180,
     keep_injected_colours: bool = True,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     run_started = time.perf_counter()
     translated_mod = Path(translated_mod_dir).resolve()
     source_mod = Path(source_mod_dir).resolve()
@@ -363,17 +360,14 @@ def run_autocp_localization(
     ensure_dir(
         translated_mod,
         "translated_mod_dir_not_exists_or_not_directory",
-        default="翻訳modフォルダが存在しないかフォルダではありません: {path}",
     )
     ensure_dir(
         source_mod,
         "source_mod_dir_not_exists_or_not_directory",
-        default="元modフォルダが存在しないかフォルダではありません: {path}",
     )
     ensure_dir(
         dd_root,
         "dd_root_dir_not_exists_or_not_directory",
-        default="DDフォルダが存在しないかフォルダではありません: {path}",
     )
 
     translated_loc = translated_mod / "localization"
@@ -381,19 +375,16 @@ def run_autocp_localization(
     ensure_dir(
         translated_loc,
         "translated_mod_localization_dir_not_found",
-        default="翻訳mod/localization が存在しないかフォルダではありません: {path}",
     )
     ensure_dir(
         source_loc,
         "source_mod_localization_dir_not_found",
-        default="元mod/localization が存在しないかフォルダではありません: {path}",
     )
 
     exe_path = dd_root / "_windows" / "win32" / "localization.exe"
     if not exe_path.exists():
         raise LocalizedError(
             "autocp_localization_exe_not_found",
-            default="localization.exe が見つかりません: {path}",
             path=exe_path,
         )
 
@@ -401,17 +392,16 @@ def run_autocp_localization(
 
     work_loc = translated_loc
     dst_loc = source_loc
-    copied_xml_paths: List[Path] = []
-    renamed_existing: List[Tuple[Path, Path]] = []
-    stash_dir: Optional[Path] = None
-    injected_colours_dir: Optional[Path] = None
-    injected_colours_backup: Optional[Path] = None
+    copied_xml_paths: list[Path] = []
+    renamed_existing: list[tuple[Path, Path]] = []
+    stash_dir: Path | None = None
+    injected_colours_dir: Path | None = None
+    injected_colours_backup: Path | None = None
     logs_dir = (translated_mod / "_autocp_logs").resolve()
     timeout_sec = int(exe_timeout_sec)
     if timeout_sec <= 0:
         raise LocalizedError(
             "autocp_exe_timeout_sec_min",
-            default="exe_timeout_sec は1以上を指定してください: {value}",
             value=exe_timeout_sec,
         )
 
@@ -434,7 +424,6 @@ def run_autocp_localization(
         if not xml_files:
             raise LocalizedError(
                 "translated_mod_localization_xml_not_found",
-                default="翻訳mod/localization に XML がありません: {path}",
                 path=work_loc,
             )
 
@@ -468,7 +457,6 @@ def run_autocp_localization(
             first_error, hint_xml, hint_line = _extract_error_hint(e.stdout, e.stderr, e.cwd)
             raise LocalizedError(
                 "autocp_localization_prompt_wait",
-                default="localization.exe が入力待ち状態になりました（XML不備の可能性）\nelapsed={elapsed}\ncwd={cwd}\nstdout_log={stdout_log}\nstderr_log={stderr_log}\nfirst_error={first_error}\nhint_xml={hint_xml}\nhint_line={hint_line}",
                 elapsed=f"{e.elapsed_sec:.1f}s",
                 cwd=e.cwd,
                 stdout_log=out_log,
@@ -487,7 +475,6 @@ def run_autocp_localization(
             first_error, hint_xml, hint_line = _extract_error_hint(e.stdout, e.stderr, e.cwd)
             raise LocalizedError(
                 "autocp_localization_timeout",
-                default="localization.exe がタイムアウトしました\ntimeout={timeout}\nelapsed={elapsed}\ncwd={cwd}\nstdout_log={stdout_log}\nstderr_log={stderr_log}\nfirst_error={first_error}\nhint_xml={hint_xml}\nhint_line={hint_line}",
                 timeout=f"{e.timeout_sec}s",
                 elapsed=f"{e.elapsed_sec:.1f}s",
                 cwd=e.cwd,
@@ -507,7 +494,6 @@ def run_autocp_localization(
             first_error, hint_xml, hint_line = _extract_error_hint(stdout, stderr, dst_loc)
             raise LocalizedError(
                 "autocp_localization_failed",
-                default="localization.exe が失敗しました\nexit_code={exit_code}\nelapsed={elapsed}\nstdout_log={stdout_log}\nstderr_log={stderr_log}\nfirst_error={first_error}\nhint_xml={hint_xml}\nhint_line={hint_line}",
                 exit_code=rc,
                 elapsed=f"{exe_elapsed:.1f}s",
                 stdout_log=out_log,
@@ -529,7 +515,6 @@ def run_autocp_localization(
             expected = ", ".join(_loc2_name_candidates(target_lang))
             raise LocalizedError(
                 "autocp_target_loc2_not_generated",
-                default="target向けloc2が生成されませんでした: {path}\ntarget_lang={target_lang}\ncandidates={candidates}",
                 path=dst_loc,
                 target_lang=target_lang,
                 candidates=expected,

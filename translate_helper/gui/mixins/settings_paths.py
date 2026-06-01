@@ -1,8 +1,6 @@
-from __future__ import annotations
 
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 import tkinter as tk
 
@@ -18,9 +16,19 @@ from ...translate_editor.mt import GAS_DEFAULT_URL
 from ..path_history import PathHistoryManager
 from ..validators import localize_validation_error, validate_common_inputs
 
-
 class SettingsPathMixin:
     """Settings, path history, and common input helper methods for the GUI."""
+
+    @staticmethod
+    def _storage_root_existing_entries(root: Path) -> list[str]:
+        items: list[str] = []
+        for subdir in ("settings", "cache"):
+            base = (root / subdir).resolve()
+            if not base.exists() or not base.is_dir():
+                continue
+            for child in sorted(base.iterdir(), key=lambda p: (not p.is_file(), p.name.lower())):
+                items.append(f"{subdir}/{child.name}")
+        return items
 
     @staticmethod
     def _clamp_percent(value: object, default: float) -> float:
@@ -92,7 +100,7 @@ class SettingsPathMixin:
             self._settings.get("recent_paths", {})
         )
         raw_snippets = self._settings.get("snippets", [])
-        self._editor_snippets: List[Dict[str, str]] = [
+        self._editor_snippets: list[dict[str, str]] = [
             s for s in raw_snippets
             if isinstance(s, dict) and isinstance(s.get("label"), str) and isinstance(s.get("text"), str)
         ]
@@ -198,16 +206,152 @@ class SettingsPathMixin:
         if p:
             self.var_storage_root.set(str(Path(p).expanduser().resolve()))
 
+    @staticmethod
+    def _storage_root_existing_entries_preview(existing_entries: list[str], limit: int = 8) -> str:
+        preview = "\n".join(f"- {name}" for name in existing_entries[:limit])
+        if len(existing_entries) > limit:
+            preview += f"\n... +{len(existing_entries) - limit}"
+        return preview
+
+    def _ask_storage_root_existing_data_action(
+        self,
+        new_home: Path,
+        existing_entries: list[str],
+    ) -> str | None:
+        result: dict[str, str | None] = {"choice": None}
+        dlg = tk.Toplevel(self)
+        dlg.title(self._t("confirm_msg", default="確認"))
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
+
+        pad = 10
+        frm = ttk.Frame(dlg)
+        frm.pack(fill="both", expand=True, padx=12, pady=12)
+
+        ttk.Label(
+            frm,
+            text=self._t(
+                "storage_root_existing_data_prompt",
+                default=(
+                    "The selected destination already contains settings/cache data.\n"
+                    "Choose whether to use the existing data or overwrite it with the current data."
+                ),
+            ),
+            justify="left",
+        ).pack(anchor="w")
+
+        ttk.Label(
+            frm,
+            text=f"{self._t('save_dest', default='保存先')}: {new_home}",
+            justify="left",
+            wraplength=560,
+        ).pack(anchor="w", pady=(6, 0))
+
+        preview_box = ttk.LabelFrame(
+            frm,
+            text=self._t("existing_data_preview", default="Existing data preview"),
+        )
+        preview_box.pack(fill="both", expand=True, pady=(8, 0))
+        ttk.Label(
+            preview_box,
+            text=self._storage_root_existing_entries_preview(existing_entries),
+            justify="left",
+            wraplength=560,
+        ).pack(anchor="w", padx=pad, pady=pad)
+
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(10, 0))
+
+        def _close(choice: str | None) -> None:
+            result["choice"] = choice
+            dlg.destroy()
+
+        ttk.Button(
+            btns,
+            text=self._t("cancel_button", default="キャンセル"),
+            command=lambda: _close(None),
+        ).pack(side="right")
+        ttk.Button(
+            btns,
+            text=self._t("storage_root_overwrite_button", default="上書きする"),
+            command=lambda: _close("overwrite"),
+        ).pack(side="right", padx=(0, 6))
+        ttk.Button(
+            btns,
+            text=self._t("storage_root_use_existing_button", default="Use Existing Data"),
+            command=lambda: _close("use_existing"),
+        ).pack(side="right", padx=(0, 6))
+
+        dlg.update_idletasks()
+        px = self.winfo_rootx() + (self.winfo_width() // 2) - (dlg.winfo_width() // 2)
+        py = self.winfo_rooty() + (self.winfo_height() // 2) - (dlg.winfo_height() // 2)
+        dlg.geometry(f"+{max(px, 0)}+{max(py, 0)}")
+        dlg.focus_force()
+        self.wait_window(dlg)
+        return result["choice"]
+
+    def _reload_storage_root_state(self) -> None:
+        self._load_settings()
+        self._sync_mt_provider_inputs()
+        if hasattr(self, "_load_mod_pair_cache_from_storage"):
+            self._load_mod_pair_cache_from_storage()
+        if hasattr(self, "_load_rules_cache_from_storage"):
+            self._load_rules_cache_from_storage()
+        if hasattr(self, "_refresh_mod_pair_cache_widget"):
+            self._refresh_mod_pair_cache_widget()
+        self._refresh_history_widgets()
+        if hasattr(self, "_sync_rules_file_for_translated_mod"):
+            self._sync_rules_file_for_translated_mod()
+        if hasattr(self, "_refresh_term_hits"):
+            self._refresh_term_hits()
+        if hasattr(self, "_refresh_view_menu_mod_actions"):
+            self._refresh_view_menu_mod_actions()
+        if hasattr(self, "_refresh_te_xml_mode_widgets"):
+            self._refresh_te_xml_mode_widgets()
+        if hasattr(self, "_refresh_editor_preview"):
+            self._refresh_editor_preview()
+
     def _save_storage_root_options(self) -> None:
         raw = self.var_storage_root.get().strip()
         if not raw:
             messagebox.showerror(self._t("error_msg", default="エラー"), self._t("save_dest_dir_please_set", default="保存先フォルダを指定してね！"))
             return
-        new_home = persist_app_home(raw)
+        new_home = Path(raw).expanduser().resolve()
+        current_home = default_app_home().resolve()
+        existing_entries = self._storage_root_existing_entries(new_home)
+        action = "overwrite"
+        if new_home != current_home and existing_entries:
+            action = self._ask_storage_root_existing_data_action(
+                new_home,
+                existing_entries,
+            )
+            if action is None:
+                return
+
+        new_home = persist_app_home(new_home)
         self.var_storage_root.set(str(new_home))
         # Ensure target layout exists.
         _ = settings_file_path().parent
         _ = cache_dir_path()
+        if action == "use_existing":
+            self._reload_storage_root_state()
+            self._log(
+                f"[options] storage root switched to existing data: {new_home} "
+                f"(settings={settings_file_path().parent}, cache={cache_dir_path()})\n"
+            )
+            messagebox.showinfo(
+                self._t("save_complete_msg", default="保存完了"),
+                self._t(
+                    "storage_root_using_existing_msg",
+                    default="Updated the save destination and switched to the existing data there.\nsettings: {settings_dir}\ncache: {cache_dir}",
+                ).format(
+                    settings_dir=settings_file_path().parent,
+                    cache_dir=cache_dir_path(),
+                ),
+            )
+            return
         # Persist in-memory state to the newly selected home immediately.
         self._save_settings()
         self._persist_mt_credentials(
@@ -265,7 +409,7 @@ class SettingsPathMixin:
             self._refresh_term_hits()
 
     def _refresh_history_widgets(self) -> None:
-        mappings: List[Tuple[str, ttk.Combobox]] = []
+        mappings: list[tuple[str, ttk.Combobox]] = []
         for key, attr in [
             ("dd_root", "cmb_hist_dd_root"),
             ("translated_mod", "cmb_hist_translated_mod"),
@@ -373,7 +517,7 @@ class SettingsPathMixin:
         self.ent_report.configure(state=st)
         self.btn_report.configure(state=st)
 
-    def _validate_common(self) -> Optional[Tuple[str, str, str, str]]:
+    def _validate_common(self) -> tuple[str, str, str, str | None]:
         try:
             return validate_common_inputs(
                 target_file=self.var_target_file.get(),
@@ -388,7 +532,7 @@ class SettingsPathMixin:
             )
             return None
 
-    def _validate_target_only(self) -> Optional[Tuple[str, str]]:
+    def _validate_target_only(self) -> tuple[str, str | None]:
         target_file = self.var_target_file.get().strip()
         target_lang = self.var_target_lang.get().strip()
         if not target_file or not Path(target_file).exists():
@@ -402,7 +546,7 @@ class SettingsPathMixin:
             return None
         return target_file, target_lang
 
-    def _get_out_file(self) -> Optional[str]:
+    def _get_out_file(self) -> str | None:
         if self.var_out_mode.get() == "out":
             p = self.var_out_file.get().strip()
             if not p:

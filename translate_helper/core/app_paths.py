@@ -1,10 +1,7 @@
-from __future__ import annotations
-
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Optional
 
 APP_NAME = "DD TranslateTools"
 APP_HOME_ENV = "DD_TRANSLATETOOLS_HOME"
@@ -33,7 +30,7 @@ def app_home_config_file_path() -> Path:
     return _global_state_dir() / APP_HOME_FILE_NAME
 
 
-def load_persisted_app_home() -> Optional[Path]:
+def load_persisted_app_home() -> Path | None:
     p = app_home_config_file_path()
     if not p.exists():
         return None

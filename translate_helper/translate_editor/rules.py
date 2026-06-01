@@ -1,10 +1,8 @@
-from __future__ import annotations
-
 import json
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Sequence, Tuple
 
 from lxml import etree as ET
 
@@ -31,7 +29,7 @@ class RulePreviewRow:
 DEFAULT_GLOSSARY_FILE_NAME = "terminology.json"
 
 
-def load_rule_definitions_from_json(path: str) -> List[RuleDefinition]:
+def load_rule_definitions_from_json(path: str) -> list[RuleDefinition]:
     p = Path(path)
     data = json.loads(p.read_text(encoding="utf-8"))
     raw_rules = data.get("rules", [])
@@ -41,7 +39,7 @@ def load_rule_definitions_from_json(path: str) -> List[RuleDefinition]:
             default="rules JSON に rules 配列がありません",
         )
 
-    rules: List[RuleDefinition] = []
+    rules: list[RuleDefinition] = []
     for idx, item in enumerate(raw_rules, start=1):
         if not isinstance(item, dict):
             raise LocalizedError(
@@ -81,11 +79,11 @@ def preview_rules_on_target_xml(
     target_lang: str,
     rules: Sequence[RuleDefinition],
     limit: int = 200,
-) -> List[RulePreviewRow]:
+) -> list[RulePreviewRow]:
     tree = load_tree(target_file)
     lang_el = find_language(tree.getroot(), target_lang)
 
-    rows: List[RulePreviewRow] = []
+    rows: list[RulePreviewRow] = []
     for entry in iter_entries_with_id(lang_el):
         sid = entry.get("id")
         if not sid:
@@ -111,7 +109,7 @@ def apply_rules_to_target_xml(
     target_lang: str,
     rules: Sequence[RuleDefinition],
     out_file: str | None = None,
-) -> Tuple[int, int, str]:
+) -> tuple[int, int, str]:
     tree = load_tree(target_file)
     lang_el = find_language(tree.getroot(), target_lang)
 
@@ -136,7 +134,7 @@ def recover_missing_cdata_in_target_xml(
     target_lang: str,
     out_file: str | None = None,
     include_empty: bool = False,
-) -> Tuple[int, int, str]:
+) -> tuple[int, int, str]:
     tree = load_tree(target_file)
     lang_el = find_language(tree.getroot(), target_lang)
 
@@ -161,7 +159,7 @@ def recover_missing_cdata_in_target_xml(
     return wrapped_entries, scanned_entries, str(Path(dest).resolve())
 
 
-def _apply_rules(text: str, rules: Iterable[RuleDefinition]) -> Tuple[str, int]:
+def _apply_rules(text: str, rules: Iterable[RuleDefinition]) -> tuple[str, int]:
     cur = text
     changed_total = 0
     for rule in rules:
@@ -179,7 +177,7 @@ def _apply_rules(text: str, rules: Iterable[RuleDefinition]) -> Tuple[str, int]:
     return cur, changed_total
 
 
-def _replace_plain_ignore_case(text: str, old: str, new: str) -> Tuple[str, int]:
+def _replace_plain_ignore_case(text: str, old: str, new: str) -> tuple[str, int]:
     if not old:
         return text, 0
     pattern = re.compile(re.escape(old), re.IGNORECASE)
@@ -218,7 +216,7 @@ def upsert_glossary_term(
     source_text: str,
     target_text: str,
     ignore_case: bool = False,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     src = source_text.strip()
     if not src:
         raise LocalizedError(
@@ -261,13 +259,13 @@ def upsert_glossary_term(
     return created, str(p)
 
 
-def search_glossary_terms(path: str, needle: str = "", limit: int = 500) -> List[RuleDefinition]:
+def search_glossary_terms(path: str, needle: str = "", limit: int = 500) -> list[RuleDefinition]:
     p = Path(path)
     if not p.exists():
         return []
     rules = load_rule_definitions_from_json(str(p))
     q = needle.strip().lower()
-    out: List[RuleDefinition] = []
+    out: list[RuleDefinition] = []
     for r in rules:
         if r.mode != "plain":
             continue

@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 import json
 import os
@@ -13,7 +12,6 @@ import xml.etree.ElementTree as ET
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 from lxml import etree as LET
 
@@ -65,9 +63,8 @@ from .mixins import (
 )
 from .validators import localize_validation_error, validate_localization_xml_dir
 
-
 class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, RulesMixin, WorkspaceMixin, SettingsPathMixin, DetachedWindowsMixin, DndApp):
-    _MT_ENV_KEYS: Dict[str, str] = {
+    _MT_ENV_KEYS: dict[str, str] = {
         "openai": "OPENAI_API_KEY",
         "deepl": "DEEPL_API_KEY",
         "gas": "GAS_API_TOKEN",
@@ -91,9 +88,9 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         return out
 
     @staticmethod
-    def _extract_xml_hint_from_error(message: str) -> Tuple[Optional[Path], Optional[int]]:
+    def _extract_xml_hint_from_error(message: str) -> tuple[Path | None, int | None]:
         text = str(message or "")
-        m_path = re.search(r"hint_xml=(.+)", text)
+        m_path = re.search(r"hint_xml=([^\r\n]+)", text)
         if not m_path:
             return None, None
         raw = str(m_path.group(1) or "").strip()
@@ -103,7 +100,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         if not p.exists():
             return None, None
         m_line = re.search(r"hint_line=(\d+)", text)
-        line_no: Optional[int] = None
+        line_no: int | None = None
         if m_line:
             try:
                 n = int(m_line.group(1))
@@ -124,7 +121,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
             return 100.0
         return v
 
-    def _autocp_timeout_sec_value(self) -> Optional[int]:
+    def _autocp_timeout_sec_value(self) -> int | None:
         text = self.var_autocp_timeout_sec.get().strip()
         if not text:
             text = str(self._AUTOCP_TIMEOUT_DEFAULT_SEC)
@@ -149,9 +146,9 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         return prefix.strip()
 
     @classmethod
-    def _loc2_lang_tokens(cls, lang_id: str) -> List[str]:
+    def _loc2_lang_tokens(cls, lang_id: str) -> list[str]:
         base = str(lang_id or "").strip().lower()
-        aliases: Dict[str, List[str]] = {
+        aliases: dict[str, list[str]] = {
             "japanese": ["japanese", "ja", "jp"],
             "ja": ["japanese", "ja", "jp"],
             "jp": ["japanese", "jp", "ja"],
@@ -172,7 +169,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
             "zh-cn": ["schinese", "zh-cn", "zh_cn"],
             "zh_cn": ["schinese", "zh_cn", "zh-cn"],
         }
-        out: List[str] = []
+        out: list[str] = []
         for token in aliases.get(base, [base or "japanese"]):
             t = str(token or "").strip().lower()
             if t and t not in out:
@@ -195,7 +192,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         return f"{clean}_{loc2_lang}.loc2"
 
     @classmethod
-    def _detect_loc2_prefix_from_mod(cls, mod_dir: str, lang_id: str) -> Optional[str]:
+    def _detect_loc2_prefix_from_mod(cls, mod_dir: str, lang_id: str) -> str | None:
         if not mod_dir:
             return None
         loc_dir = (Path(mod_dir).expanduser().resolve() / "localization").resolve()
@@ -225,7 +222,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
                     return prefix
         return None
 
-    def _auto_loc2_prefix_for_dialog(self) -> Tuple[Optional[str], str]:
+    def _auto_loc2_prefix_for_dialog(self) -> tuple[str | None, str]:
         target_lang = self.var_target_lang.get().strip() or "japanese"
         source_lang = self.var_source_lang.get().strip() or "english"
         translated_mod = self.var_translated_mod_dir.get().strip()
@@ -266,7 +263,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
             src = str(source_mod_dir).strip()
         return f"{src}||{tgt}"
 
-    def _cache_entry_label(self, entry: Dict[str, str]) -> str:
+    def _cache_entry_label(self, entry: dict[str, str]) -> str:
         title = str(entry.get("title", "")).strip()
         source_mod_dir = str(entry.get("source_mod_dir", "")).strip()
         if not title:
@@ -294,7 +291,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
                 migrated_from_settings = True
             else:
                 raw = []
-        items: List[Dict[str, str]] = []
+        items: list[dict[str, str]] = []
         seen: set[str] = set()
         if isinstance(raw, list):
             for obj in raw:
@@ -345,7 +342,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         return f"{st.st_mtime_ns}:{st.st_size}"
 
     @staticmethod
-    def _serialize_rule_definitions(rules: List[RuleDefinition]) -> List[Dict[str, object]]:
+    def _serialize_rule_definitions(rules: list[RuleDefinition]) -> list[dict[str, object]]:
         return [
             {
                 "pattern": r.pattern,
@@ -357,8 +354,8 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         ]
 
     @staticmethod
-    def _deserialize_rule_definitions(raw_rules: object) -> List[RuleDefinition]:
-        out: List[RuleDefinition] = []
+    def _deserialize_rule_definitions(raw_rules: object) -> list[RuleDefinition]:
+        out: list[RuleDefinition] = []
         if not isinstance(raw_rules, list):
             return out
         for item in raw_rules:
@@ -392,7 +389,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         raw_entries = data.get("entries", []) if isinstance(data, dict) else data
         if not isinstance(raw_entries, list):
             return
-        entries: List[Dict[str, object]] = []
+        entries: list[dict[str, object]] = []
         for item in raw_entries:
             if not isinstance(item, dict):
                 continue
@@ -411,7 +408,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         data = {"entries": self._rules_cache_entries[: self._RULES_CACHE_MAX_ITEMS]}
         cache_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def _get_cached_rules_for_path(self, path: str) -> Optional[List[RuleDefinition]]:
+    def _get_cached_rules_for_path(self, path: str) -> list[RuleDefinition | None]:
         p = Path(path).resolve()
         if not p.exists():
             return None
@@ -434,7 +431,7 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
                 return rules
         return None
 
-    def _cache_rules_for_path(self, path: str, rules: List[RuleDefinition]) -> None:
+    def _cache_rules_for_path(self, path: str, rules: list[RuleDefinition]) -> None:
         p = Path(path).resolve()
         if not p.exists():
             return
@@ -448,7 +445,6 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         filtered.insert(0, entry)
         self._rules_cache_entries = filtered[: self._RULES_CACHE_MAX_ITEMS]
         self._save_rules_cache_to_storage()
-
 
     def __init__(self):
         super().__init__()
@@ -559,6 +555,12 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
         self.bind("<Alt-M>", lambda e: self._run_main_shortcut(e, self._run_mt_popup_for_current_row))
         self.bind("<Alt-g>", lambda e: self._run_main_shortcut(e, self._open_google_translate_for_current_row))
         self.bind("<Alt-G>", lambda e: self._run_main_shortcut(e, self._open_google_translate_for_current_row))
+        self.bind("<Control-f>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_f))
+        self.bind("<Control-F>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_f))
+        self.bind("<Control-h>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_h))
+        self.bind("<Control-H>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_h))
+        self.bind("<Control-l>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_l))
+        self.bind("<Control-L>", lambda e: self._run_main_shortcut(e, self._on_editor_ctrl_l))
         self.bind(
             "<Control-Shift-KeyPress-M>",
             lambda e: self._run_main_shortcut(e, self.run_machine_translate),
@@ -637,9 +639,14 @@ class App(RunOpsMixin, EditorIOMixin, EditorMixin, UiBuildMixin, CompareMixin, R
                         clear_redo=True,
                     )
                     self._editor_selected_key = str(key)
-                    self._refresh_editor_preview()
+                    if not self._refresh_editor_row_or_preview(str(key)):
+                        self._refresh_editor_preview()
                     self._focus_editor_row_by_key(str(key))
+                    self._sync_editor_text_from_selected()
                     self._log(f"[mt-row] applied: {sid}#{occ} ({provider})\n")
+                elif kind == "editor_apply_batch_mt":
+                    results, provider = item[1], item[2]
+                    self._apply_editor_mt_batch(list(results), str(provider))
                 elif kind == "deploy_open_mods":
                     self._open_mod_folder(str(item[1]), "DD/mods")
                 elif kind == "deploy_autoload_workspace":

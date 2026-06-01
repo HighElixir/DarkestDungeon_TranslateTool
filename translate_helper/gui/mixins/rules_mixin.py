@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 import os
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from typing import List, Optional
 
 from ...core.app_paths import generic_rules_file_path
 from ...translate_editor import (

@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 import json
 import os
@@ -9,21 +8,41 @@ import xml.etree.ElementTree as ET
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 from lxml import etree as LET
 
 from ...core.xml import find_language, iter_entries_with_id, load_tree, write_tree
 from ..validators import localize_validation_error, validate_localization_xml_dir
 
-
 class WorkspaceMixin:
     """Workspace and project file helpers for the GUI."""
 
+    def _load_te_file_pair_map(self) -> dict[str, str]:
+        translated_mod_dir = self.var_translated_mod_dir.get().strip()
+        if not translated_mod_dir:
+            return {}
+        p = (Path(translated_mod_dir).expanduser().resolve() / "file_pair_map.json").resolve()
+        if not p.exists():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, str] = {}
+        for raw_target, raw_source in data.items():
+            target_name = Path(str(raw_target or "")).name.strip()
+            source_name = Path(str(raw_source or "")).name.strip()
+            if not target_name or not source_name:
+                continue
+            out[target_name] = source_name
+        return out
+
     def _refresh_mod_pair_cache_widget(self) -> None:
-        labels: List[str] = []
-        label_to_index: Dict[str, int] = {}
-        used: Dict[str, int] = {}
+        labels: list[str] = []
+        label_to_index: dict[str, int] = {}
+        used: dict[str, int] = {}
         for idx, item in enumerate(self._mod_pair_cache):
             base = self._cache_entry_label(item)
             n = used.get(base, 0) + 1
@@ -89,15 +108,26 @@ class WorkspaceMixin:
             self._t("source_mod_dir_2", default="原語modフォルダ"),
         )
 
+    def _open_dd_root_folder(self) -> None:
+        self._open_mod_folder(
+            self.var_dd_root.get().strip(),
+            self._t("dd_dir_darkestdungeon", default="DDルートフォルダ（DarkestDungeon）"),
+        )
+
     def _refresh_view_menu_mod_actions(self, *_args) -> None:
         if not hasattr(self, "menu_view"):
             return
+        dd_raw = self.var_dd_root.get().strip()
         t_raw = self.var_translated_mod_dir.get().strip()
         s_raw = self.var_source_mod_dir.get().strip()
+        dd = Path(dd_raw).expanduser() if dd_raw else None
         t = Path(t_raw).expanduser() if t_raw else None
         s = Path(s_raw).expanduser() if s_raw else None
+        st_dd = "normal" if (dd and dd.is_dir()) else "disabled"
         st_t = "normal" if (t and t.is_dir()) else "disabled"
         st_s = "normal" if (s and s.is_dir()) else "disabled"
+        if hasattr(self, "_menu_view_open_dd_root_idx"):
+            self.menu_view.entryconfigure(self._menu_view_open_dd_root_idx, state=st_dd)
         if hasattr(self, "_menu_view_open_translated_idx"):
             self.menu_view.entryconfigure(self._menu_view_open_translated_idx, state=st_t)
         if hasattr(self, "_menu_view_open_source_idx"):
@@ -114,7 +144,7 @@ class WorkspaceMixin:
         item = self._mod_pair_cache[idx]
         self._apply_mod_cache_item(item)
 
-    def _apply_mod_cache_item(self, item: Dict[str, str]) -> None:
+    def _apply_mod_cache_item(self, item: dict[str, str]) -> None:
         source_mod_dir = str(item.get("source_mod_dir", "")).strip()
         translated_mod_dir = str(item.get("translated_mod_dir", "")).strip()
         if not source_mod_dir or not translated_mod_dir:
@@ -340,7 +370,7 @@ class WorkspaceMixin:
         dlg.geometry(f"+{max(px, 0)}+{max(py, 0)}")
         ent_prefix.focus_set()
 
-    def _project_xml_candidate_path(self, which: str) -> Optional[Path]:
+    def _project_xml_candidate_path(self, which: str) -> Path | None:
         key = str(which or "").strip().lower()
         if key == "translated":
             base = self.var_translated_mod_dir.get().strip()
@@ -501,7 +531,7 @@ class WorkspaceMixin:
                 return candidate
             idx += 1
 
-    def _sample_translation_template_dir() -> Optional[Path]:
+    def _sample_translation_template_dir() -> Path | None:
         root = (Path.cwd() / "others" / "samples").resolve()
         if not root.exists():
             fallback = (Path.cwd() / "resources").resolve()
@@ -513,7 +543,7 @@ class WorkspaceMixin:
         return fallback if fallback.exists() else None
 
     @staticmethod
-    def _read_source_about_metadata(source_mod_dir: Path) -> Tuple[str, str]:
+    def _read_source_about_metadata(source_mod_dir: Path) -> tuple[str, str]:
         about_path = (source_mod_dir / "about.xml").resolve()
         if not about_path.exists():
             return "", ""
@@ -553,12 +583,12 @@ class WorkspaceMixin:
         return title, icon_name
 
     @staticmethod
-    def _copy_preview_icon_auto(dst_mod_dir: Path, source_mod_dir: Optional[Path]) -> str:
+    def _copy_preview_icon_auto(dst_mod_dir: Path, source_mod_dir: Path | None) -> str:
         dst_icon = (dst_mod_dir / "preview_icon.png").resolve()
         if dst_icon.exists():
             return "skip(existing)"
 
-        candidates: List[Path] = []
+        candidates: list[Path] = []
         if source_mod_dir and source_mod_dir.exists():
             about_title, about_icon = App._read_source_about_metadata(source_mod_dir)
             _ = about_title
@@ -594,7 +624,7 @@ class WorkspaceMixin:
         dst_mod_dir: Path,
         dd_root: Path,
         target_lang: str,
-        source_mod_dir: Optional[Path],
+        source_mod_dir: Path | None,
     ) -> str:
         project_path = (dst_mod_dir / "project.xml").resolve()
         if project_path.exists():
@@ -640,8 +670,8 @@ class WorkspaceMixin:
         return f"created({loc})"
 
     @staticmethod
-    def _copy_new_mod_minimal(src_mod_dir: Path, dst_mod_dir: Path) -> List[str]:
-        logs: List[str] = []
+    def _copy_new_mod_minimal(src_mod_dir: Path, dst_mod_dir: Path) -> list[str]:
+        logs: list[str] = []
         dst_mod_dir.mkdir(parents=True, exist_ok=True)
 
         copied_project = False
@@ -682,7 +712,7 @@ class WorkspaceMixin:
         return logs
 
     @staticmethod
-    def _find_language_by_id(root: LET._Element, lang_id: str) -> Optional[LET._Element]:
+    def _find_language_by_id(root: LET._Element, lang_id: str) -> LET._Element | None:
         target = str(lang_id or "").strip().lower()
         for lang_el in root.xpath(".//language[@id]"):
             cur = str(lang_el.get("id") or "").strip().lower()
@@ -716,15 +746,15 @@ class WorkspaceMixin:
         if not base_entries:
             return "skip(no_entries)"
 
-        schinese_map: Dict[str, List[str]] = {}
+        schinese_map: dict[str, list[str]] = {}
         for entry in schinese_entries:
             sid = str(entry.get("id") or "").strip()
             if not sid:
                 continue
             schinese_map.setdefault(sid, []).append(str(entry.text or ""))
 
-        schinese_cursor: Dict[str, int] = {}
-        normalized_rows: List[Tuple[str, str]] = []
+        schinese_cursor: dict[str, int] = {}
+        normalized_rows: list[tuple[str, str]] = []
         for entry in base_entries:
             sid = str(entry.get("id") or "").strip()
             if not sid:
@@ -752,7 +782,7 @@ class WorkspaceMixin:
         write_tree(tree, str(xml_path))
         return f"ok(entries={len(normalized_rows)}, lang={lang_id})"
 
-    def _normalize_localization_xmls_language(self, dst_mod_dir: Path, target_lang: str) -> List[str]:
+    def _normalize_localization_xmls_language(self, dst_mod_dir: Path, target_lang: str) -> list[str]:
         loc_dir = (dst_mod_dir / "localization").resolve()
         if not loc_dir.exists() or not loc_dir.is_dir():
             return ["[deploy-mod] normalize localization=skip(not_found)"]
@@ -764,7 +794,7 @@ class WorkspaceMixin:
         ok = 0
         skipped = 0
         failed = 0
-        logs: List[str] = []
+        logs: list[str] = []
         for p in xml_files:
             try:
                 result = self._normalize_single_localization_xml_language(p, target_lang)
@@ -786,9 +816,9 @@ class WorkspaceMixin:
         dst_mod_dir: Path,
         dd_root: Path,
         target_lang: str,
-        source_mod_dir: Optional[Path],
-    ) -> List[str]:
-        logs: List[str] = []
+        source_mod_dir: Path | None,
+    ) -> list[str]:
+        logs: list[str] = []
         logs.append(f"[deploy-mod] bootstrap localization={self._ensure_localization_structure(dst_mod_dir)}")
         logs.append(
             f"[deploy-mod] bootstrap project.xml="
@@ -1008,10 +1038,10 @@ class WorkspaceMixin:
         self._apply_mod_cache_item(item)
 
     @staticmethod
-    def _extract_language_ids(xml_path: str) -> List[str]:
+    def _extract_language_ids(xml_path: str) -> list[str]:
         tree = load_tree(xml_path)
         root = tree.getroot()
-        langs: List[str] = []
+        langs: list[str] = []
         for lang_el in root.xpath(".//language[@id]"):
             lang_id = str(lang_el.get("id") or "").strip()
             if lang_id and lang_id not in langs:
@@ -1019,12 +1049,12 @@ class WorkspaceMixin:
         return langs
 
     @staticmethod
-    def _language_candidates(lang_id: str, available: List[str]) -> List[str]:
+    def _language_candidates(lang_id: str, available: list[str]) -> list[str]:
         base = (lang_id or "").strip()
-        out: List[str] = []
+        out: list[str] = []
         if base:
             out.append(base)
-        aliases: Dict[str, List[str]] = {
+        aliases: dict[str, list[str]] = {
             "english": ["en"],
             "en": ["english"],
             "japanese": ["ja", "jp"],
@@ -1204,9 +1234,27 @@ class WorkspaceMixin:
         self.var_te_xml_mode.set("all" if bool(self.var_te_auto_all_xml.get()) else "individual")
         self._on_te_xml_mode_changed()
 
-    def _get_active_te_xml_pairs(self) -> List[Tuple[str, str, str]]:
+    def _get_active_te_xml_pairs(self) -> list[tuple[str, str, str]]:
         if self._te_use_all_xml() and self._te_xml_all:
-            return [(name, name, name) for name in self._te_xml_all]
+            target_names = list(self._te_target_xml_all)
+            source_names = list(self._te_source_xml_all)
+            source_set = set(source_names)
+            target_set = set(target_names)
+            pair_map = self._load_te_file_pair_map()
+            pairs: list[tuple[str, str, str]] = []
+            used_source_names: set[str] = set()
+
+            for target_name in target_names:
+                source_name = pair_map.get(target_name, target_name)
+                label = target_name if source_name == target_name else f"{source_name} -> {target_name}"
+                pairs.append((label, source_name, target_name))
+                used_source_names.add(source_name)
+
+            for source_name in source_names:
+                if source_name in used_source_names or source_name in target_set:
+                    continue
+                pairs.append((source_name, source_name, source_name))
+            return pairs
 
         target_name = self.var_te_target_xml_name.get().strip()
         source_name = self.var_te_source_xml_name.get().strip()
@@ -1215,9 +1263,9 @@ class WorkspaceMixin:
             return [(label, source_name, target_name)]
         return []
 
-    def _get_selected_te_xml_names(self) -> List[str]:
+    def _get_selected_te_xml_names(self) -> list[str]:
         pairs = self._get_active_te_xml_pairs()
-        names: List[str] = []
+        names: list[str] = []
         for _, src_name, tgt_name in pairs:
             if src_name == tgt_name:
                 names.append(src_name)

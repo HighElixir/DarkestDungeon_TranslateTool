@@ -1,16 +1,13 @@
-from __future__ import annotations
-
 import json
 from pathlib import Path
-from typing import Dict
 
 from .app_paths import ensure_app_home, project_root
 
 
 class LocalizedError(RuntimeError):
-    def __init__(self, key: str, *, default: str, **kwargs: object) -> None:
+    def __init__(self, key: str, *, default: str | None = None, **kwargs: object) -> None:
         self.key = str(key)
-        self.default = str(default)
+        self.default = str(default) if default is not None else self.key
         self.kwargs = {str(k): str(v) for k, v in kwargs.items()}
         try:
             message = self.default.format(**self.kwargs)
@@ -19,7 +16,7 @@ class LocalizedError(RuntimeError):
         super().__init__(message)
 
 
-def _load_lang_json(path: Path) -> Dict[str, str]:
+def _load_lang_json(path: Path) -> dict[str, str]:
     if not path.exists() or not path.is_file():
         return {}
     try:

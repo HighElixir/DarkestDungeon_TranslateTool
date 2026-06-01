@@ -1,13 +1,12 @@
-from __future__ import annotations
 
 from pathlib import Path
 from tkinter import messagebox
-from typing import Dict, List, Optional
 
 from ...operations import do_comment, do_common, do_fill_source_order_with_report, do_update
 from ...translate_editor import (
     MTProviderConfig,
     apply_machine_translation_to_target,
+    build_mt_provider,
     apply_rules_to_target_xml,
     build_compare_rows,
     collect_memory_rows_from_mod_pair,
@@ -24,9 +23,68 @@ from ..validators import (
     validate_localization_xml_dir,
 )
 
-
 class RunOpsMixin:
     """Run-command handlers for the GUI."""
+
+    def _collect_editor_mt_plan(
+        self,
+        *,
+        limit: int | None = None,
+    ) -> list[tuple[str, str, str, int]]:
+        rows: list[tuple[str, str, str, int]] = []
+        for row in self._editor_rows_all:
+            key = str(row.get("key", ""))
+            if not key or key.startswith("missing::"):
+                continue
+            source_text = str(row.get("source_text", ""))
+            if not source_text.strip():
+                continue
+            sid = str(row.get("sid", ""))
+            occ = int(row.get("occurrence", 0))
+            rows.append((key, source_text, sid, occ))
+            if limit and len(rows) >= limit:
+                break
+        return rows
+
+    def _apply_editor_mt_batch(self, results: list[tuple[str, str]], provider: str) -> None:
+        if not results:
+            return
+        self._push_editor_undo_group_start()
+        applied = 0
+        last_key = ""
+        for key, translated in results:
+            if self._apply_editor_value(
+                key,
+                translated,
+                record_history=True,
+                clear_redo=False,
+            ):
+                applied += 1
+                last_key = key
+        self._close_editor_undo_group(applied)
+        self._refresh_editor_preview()
+        if last_key:
+            self._editor_selected_key = last_key
+            try:
+                self._focus_editor_row_by_key(last_key)
+            except Exception:
+                pass
+        self._log(f"[mt] editor_applied={applied} ({provider})\n")
+
+    def _all_xml_compare_rows_from_editor(self, limit: int = 2000) -> list[dict]:
+        rows: list[dict] = []
+        for row in self._editor_rows_all[:limit]:
+            rows.append(
+                {
+                    "file_name": str(row.get("file_name", "")),
+                    "sid": str(row.get("sid", "")),
+                    "occurrence": int(row.get("occurrence", 0)),
+                    "source_text": str(row.get("source_text", "")),
+                    "target_text": str(row.get("text", "")),
+                    "status": str(row.get("status", "")),
+                }
+            )
+        return rows
 
     def run_autocp(self, confirm: bool = True):
         if not self._ensure_translate_editor_context():
@@ -130,6 +188,7 @@ class RunOpsMixin:
         source_lang = self.var_source_lang.get().strip()
 
         use_multi = bool(selected_xmls and translated_mod and source_mod)
+        editor_rows_for_compare: list[dict | None] = None
         target_file = ""
         source_file = ""
         if not use_multi:
@@ -143,11 +202,31 @@ class RunOpsMixin:
             if not target_lang or not source_lang:
                 messagebox.showerror(self._t("error_msg", default="エラー"), self._t("target_lang_source_lang_please_set", default="target_lang / source_lang を指定してね！"))
                 return
+            if self._te_use_all_xml():
+                self.run_editor_apply_current()
+                try:
+                    cur_t = str(Path(translated_mod).resolve())
+                    cur_s = str(Path(source_mod).resolve())
+                except Exception:
+                    cur_t = translated_mod
+                    cur_s = source_mod
+                need_reload = (
+                    not self._editor_rows_all
+                    or cur_t != self._te_loaded_translated_mod
+                    or cur_s != self._te_loaded_source_mod
+                )
+                if need_reload:
+                    self.run_editor_load_targets(confirm_unsaved=False)
+                editor_rows_for_compare = self._all_xml_compare_rows_from_editor(limit=2000)
 
         def task(progress_cb=None):
             self._ui_queue.put(("log", "\n[compare] start\n"))
-            rows: List[dict] = []
-            if use_multi:
+            rows: list[dict] = []
+            if editor_rows_for_compare is not None:
+                rows = list(editor_rows_for_compare)
+                if progress_cb:
+                    progress_cb(len(rows), len(rows), "compare: using all-XML editor rows")
+            elif use_multi:
                 total_files = len(selected_xmls)
                 for idx, xml_name in enumerate(selected_xmls, start=1):
                     src = Path(source_mod) / "localization" / xml_name
@@ -200,7 +279,7 @@ class RunOpsMixin:
                             "status": r.status,
                         }
                     )
-            by_status: Dict[str, int] = {}
+            by_status: dict[str, int] = {}
             for r in rows:
                 st = str(r.get("status", ""))
                 by_status[st] = by_status.get(st, 0) + 1
@@ -212,7 +291,7 @@ class RunOpsMixin:
 
         self._run_in_worker(task)
 
-    def _set_compare_rows(self, rows: List[object]) -> None:
+    def _set_compare_rows(self, rows: list[object]) -> None:
         self._compare_rows_all = list(rows)
         self._refresh_compare_preview()
 
@@ -253,7 +332,7 @@ class RunOpsMixin:
         def task(progress_cb=None):
             self._ui_queue.put(("log", "\n[compare-fill-missing] start\n"))
             added_total = 0
-            added_by_id: Dict[str, int] = {}
+            added_by_id: dict[str, int] = {}
             if use_multi:
                 total_files = len(selected_xmls)
                 for idx, xml_name in enumerate(selected_xmls, start=1):
@@ -294,7 +373,7 @@ class RunOpsMixin:
                     self._ui_queue.put(
                         ("log", f"  ...and {len(added_by_id) - 20} more ids\n")
                     )
-            rows: List[dict] = []
+            rows: list[dict] = []
             if use_multi:
                 for xml_name in selected_xmls:
                     src = Path(source_mod) / "localization" / xml_name
@@ -614,7 +693,8 @@ class RunOpsMixin:
         model = self.var_mt_model.get().strip()
         base_url = self.var_mt_base_url.get().strip()
         limit_text = self.var_mt_limit.get().strip()
-        overwrite_non_empty = bool(self.var_mt_overwrite_non_empty.get())
+        self.var_mt_overwrite_non_empty.set(True)
+        overwrite_non_empty = True
 
         if provider in ("openai", "deepl") and not api_key:
             messagebox.showerror(
@@ -626,7 +706,7 @@ class RunOpsMixin:
             )
             return
 
-        limit: Optional[int] = None
+        limit: int | None = None
         if limit_text:
             try:
                 limit = int(limit_text)
@@ -656,19 +736,48 @@ class RunOpsMixin:
             base_url=base_url,
         )
 
+        use_editor_mt = False
+        if self._sync_translate_editor_selected_xml():
+            self.run_editor_apply_current()
+            if not self._editor_rows_all:
+                self.run_editor_load_targets(confirm_unsaved=False)
+            use_editor_mt = bool(self._editor_rows_all)
+
         def task(progress_cb=None):
             self._ui_queue.put(("log", "\n[mt] start\n"))
             translated = 0
             failed = 0
             dest = ""
-            first_error: Optional[str] = None
+            first_error: str | None = None
 
             def on_mt_error(_idx: int, _total: int, _source_text: str, err: Exception) -> None:
                 nonlocal first_error
                 if first_error:
                     return
                 first_error = str(err).replace("\r", " ").replace("\n", " ").strip()
-            if use_multi:
+            if use_editor_mt:
+                provider_impl = build_mt_provider(cfg)
+                plan = self._collect_editor_mt_plan(limit=limit)
+                total = len(plan)
+                results: list[tuple[str, str]] = []
+                for idx, (key, source_text, _sid, _occ) in enumerate(plan, start=1):
+                    if progress_cb and (idx == 1 or idx % 20 == 0 or idx == total):
+                        progress_cb(idx, total, f"mt: translating... ({idx}/{total})")
+                    try:
+                        translated_text = provider_impl.translate_batch(
+                            [source_text],
+                            source_lang=source_lang,
+                            target_lang=target_lang,
+                        )[0]
+                    except Exception as e:
+                        failed += 1
+                        on_mt_error(idx, total, source_text, e)
+                        continue
+                    results.append((key, str(translated_text)))
+                translated = len(results)
+                dest = self._t("translate_editor_tab", default="translateEditor")
+                self._ui_queue.put(("editor_apply_batch_mt", results, provider))
+            elif use_multi:
                 remaining = limit
                 total_files = len(selected_xmls)
                 for idx, xml_name in enumerate(selected_xmls, start=1):
@@ -722,30 +831,45 @@ class RunOpsMixin:
 
         self._run_in_worker(task)
 
-    def run_gas_mt_test(self):
-        provider = self.var_mt_provider.get().strip().lower()
-        if provider != "gas":
-            messagebox.showerror(self._t("error_msg", default="エラー"), self._t("prov_id_er_gas_run", default="provider を gas にしてから実行してね！"))
-            return
+    def run_mt_provider_test(self):
+        provider = self.var_mt_provider.get().strip().lower() or "mock"
+        api_key = self.var_mt_api_key.get().strip()
+        model = self.var_mt_model.get().strip()
         base_url = self.var_mt_base_url.get().strip()
-        token = self.var_mt_api_key.get().strip()
+        if provider in ("openai", "deepl") and not api_key:
+            messagebox.showerror(
+                self._t("error_msg", default="エラー"),
+                self._t(
+                    "provider_api_key_please_set",
+                    default="{provider} の API key を指定してね！",
+                ).format(provider=provider),
+            )
+            return
 
-        self._persist_mt_credentials(provider=provider, api_key=token, base_url=base_url)
-        cfg = MTProviderConfig(provider="gas", api_key=token, base_url=base_url)
+        self._persist_mt_credentials(provider=provider, api_key=api_key, base_url=base_url)
+        cfg = MTProviderConfig(
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
+        )
 
         def task(progress_cb=None):
             _ = progress_cb
-            self._ui_queue.put(("log", "\n[mt-test] gas start\n"))
+            self._ui_queue.put(("log", f"\n[mt-test] {provider} start\n"))
             translated = test_mt_provider_translation(
                 provider_config=cfg,
                 text=self._t("hello", default="Hello"),
                 source_lang="en",
                 target_lang="ja",
             )
-            self._ui_queue.put(("log", f"[mt-test] gas ok: Hello -> {translated}\n"))
-            self._ui_queue.put(("log", "[mt-test] gas done\n\n"))
+            self._ui_queue.put(("log", f"[mt-test] {provider} ok: Hello -> {translated}\n"))
+            self._ui_queue.put(("log", f"[mt-test] {provider} done\n\n"))
 
         self._run_in_worker(task)
+
+    def run_gas_mt_test(self):
+        self.run_mt_provider_test()
 
     def run_export_memory(self):
         translated_mod_dir = self.var_mem_translated_mod_dir.get().strip()

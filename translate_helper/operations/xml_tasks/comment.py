@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 from collections import defaultdict
-from typing import Optional, Tuple
 
 from lxml import etree as ET
 
@@ -24,9 +21,9 @@ def do_comment(
     target_file: str,
     target_lang: str,
     mismatch_policy: str = "min",
-    out_file: Optional[str] = None,
+    out_file: str | None = None,
     progress_cb=None,
-) -> Tuple[int, int, int, int]:
+) -> tuple[int, int, int, int]:
     if mismatch_policy not in ("min", "reuse_last"):
         raise ValueError("mismatch_policy must be 'min' or 'reuse_last'")
 

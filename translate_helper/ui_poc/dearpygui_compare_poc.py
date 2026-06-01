@@ -1,18 +1,14 @@
-from __future__ import annotations
 
 import argparse
 import sys
-from typing import List
 
 from .compare_data import POCCompareRow, collect_compare_rows_from_mods, filter_rows
-
 
 def _short_text(text: str, limit: int = 100) -> str:
     s = (text or "").replace("\r", " ").replace("\n", " ")
     if len(s) <= limit:
         return s
     return s[: limit - 3] + "..."
-
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Dear PyGui compare view PoC")
@@ -25,8 +21,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--visible-limit", type=int, default=6000)
     return p
 
-
-def run(argv: List[str] | None = None) -> int:
+def run(argv: list[str] | None = None) -> int:
     try:
         import dearpygui.dearpygui as dpg
     except Exception:
@@ -44,7 +39,7 @@ def run(argv: List[str] | None = None) -> int:
     )
     filtered_rows = list(all_rows)
 
-    def render_table_rows(rows: List[POCCompareRow]) -> None:
+    def render_table_rows(rows: list[POCCompareRow]) -> None:
         dpg.delete_item("cmp_table", children_only=True)
         view = rows[: max(100, args.visible_limit)]
         for r in view:
@@ -97,7 +92,6 @@ def run(argv: List[str] | None = None) -> int:
     dpg.start_dearpygui()
     dpg.destroy_context()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(run(sys.argv[1:]))

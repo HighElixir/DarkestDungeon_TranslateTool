@@ -1,10 +1,9 @@
-from __future__ import annotations
-
 import tkinter as tk
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import ttk
-from typing import Callable, List, Literal, Sequence
+from typing import Literal
 
 DND_AVAILABLE = False
 try:

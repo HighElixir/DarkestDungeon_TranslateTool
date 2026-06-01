@@ -1,25 +1,23 @@
 """Autocomplete entry widget for the editor filter bar."""
-from __future__ import annotations
-
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import ttk
-from typing import Callable, List, Optional, Tuple
 
 # (token_start_index_in_text, replacement_text, display_text)
-SuggestionResult = Tuple[int, str, str]
-SuggestionsProvider = Callable[[str, int], List[SuggestionResult]]
+SuggestionResult = tuple[int, str, str]
+SuggestionsProvider = Callable[[str, int], list[SuggestionResult]]
 
-# The editor derives status via _derive_editor_status → same | different | missing_source.
+# The editor derives status via _derive_editor_status → same | different | blank_target | missing_source.
 # missing_target rows are added for source entries absent from the target file (read-only).
-_EDITOR_STATUS_VALUES = ["same", "skipped", "untranslated", "different", "missing_source", "missing_target"]
+_EDITOR_STATUS_VALUES = ["same", "skipped", "untranslated", "blank_target", "different", "missing_source", "missing_target"]
 
 
-def build_editor_filter_suggestions(text: str, cursor: int) -> List[SuggestionResult]:
+def build_editor_filter_suggestions(text: str, cursor: int) -> list[SuggestionResult]:
     """Return autocomplete suggestions for the editor filter entry.
 
     Recognises ``status:VALUE`` and ``-status:VALUE`` tokens and suggests
     completions as the user types.
-    Valid editor statuses: same | different | missing_source
+    Valid editor statuses: same | untranslated | blank_target | different | missing_source | missing_target
     """
     before = text[:cursor]
     token_start = before.rfind(" ") + 1  # index right after the preceding space
@@ -30,7 +28,7 @@ def build_editor_filter_suggestions(text: str, cursor: int) -> List[SuggestionRe
     prefix = "-" if neg else ""
     low_core = core.lower()
 
-    results: List[SuggestionResult] = []
+    results: list[SuggestionResult] = []
 
     status_kw = "status:"
     if low_core and status_kw.startswith(low_core) and not low_core.startswith("status:"):
@@ -38,11 +36,17 @@ def build_editor_filter_suggestions(text: str, cursor: int) -> List[SuggestionRe
         repl = prefix + status_kw
         results.append((token_start, repl, repl))
     elif low_core.startswith("status:"):
-        # Suggest matching status values
-        partial_val = low_core[len("status:"):]
+        # Suggest matching status values, including comma-separated chains like
+        # ``status:same,bl`` -> ``status:same,blank_target``.
+        body = core[len("status:") :]
+        parts = body.split(",")
+        prior_parts = [str(p).strip().lower() for p in parts[:-1] if str(p).strip()]
+        partial_val = str(parts[-1] if parts else "").strip().lower()
+        prefix_parts = ",".join(prior_parts)
         for sv in _EDITOR_STATUS_VALUES:
             if sv.startswith(partial_val):
-                repl = prefix + "status:" + sv
+                status_body = f"{prefix_parts},{sv}" if prefix_parts else sv
+                repl = prefix + "status:" + status_body
                 results.append((token_start, repl, repl))
 
     return results
@@ -59,11 +63,13 @@ class AutocompleteEntry(ttk.Entry):
     ) -> None:
         super().__init__(parent, **kwargs)
         self._provider = suggestions_provider
-        self._popup: Optional[tk.Toplevel] = None
-        self._listbox: Optional[tk.Listbox] = None
-        self._current_suggestions: List[SuggestionResult] = []
+        self._popup: tk.Toplevel | None = None
+        self._listbox: tk.Listbox | None = None
+        self._current_suggestions: list[SuggestionResult] = []
 
         self.bind("<KeyRelease>", self._on_key_release)
+        self.bind("<FocusIn>", lambda _e: self.after_idle(self._update_suggestions))
+        self.bind("<ButtonRelease-1>", lambda _e: self.after_idle(self._update_suggestions))
         self.bind("<FocusOut>", self._on_focus_out)
         self.bind("<Escape>", lambda _e: self._hide())
         self.bind("<Down>", self._on_entry_down)
@@ -87,7 +93,7 @@ class AutocompleteEntry(ttk.Entry):
             if focused is not self and focused is not self._listbox:
                 self._hide()
 
-    def _on_entry_down(self, _event: tk.Event) -> Optional[str]:
+    def _on_entry_down(self, _event: tk.Event) -> str | None:
         if self._listbox and self._popup and self._popup.winfo_exists():
             self._listbox.focus_set()
             if self._listbox.size() > 0:
@@ -97,7 +103,7 @@ class AutocompleteEntry(ttk.Entry):
             return "break"
         return None
 
-    def _on_tab(self, _event: tk.Event) -> Optional[str]:
+    def _on_tab(self, _event: tk.Event) -> str | None:
         if self._current_suggestions:
             self._apply_suggestion(0)
             return "break"
@@ -114,7 +120,7 @@ class AutocompleteEntry(ttk.Entry):
         if sel:
             self._apply_suggestion(sel[0])
 
-    def _on_listbox_key(self, event: tk.Event) -> Optional[str]:
+    def _on_listbox_key(self, event: tk.Event) -> str | None:
         if event.keysym in ("Return", "KP_Enter"):
             if self._listbox:
                 sel = self._listbox.curselection()
@@ -165,7 +171,7 @@ class AutocompleteEntry(ttk.Entry):
     # Popup management
     # ------------------------------------------------------------------
 
-    def _show(self, suggestions: List[SuggestionResult]) -> None:
+    def _show(self, suggestions: list[SuggestionResult]) -> None:
         height = min(6, len(suggestions))
         if self._popup is None or not self._popup.winfo_exists():
             self._popup = tk.Toplevel(self)

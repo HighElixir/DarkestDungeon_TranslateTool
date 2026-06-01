@@ -5,7 +5,12 @@ This directory contains packaging assets for future EXE builds.
 ## Structure
 
 - `../build_exe.bat`
-  - Double-click/run build helper (uses `.venv` first, falls back to PATH `python`).
+  - Double-click/run build helper.
+  - Uses `.venv` first, then `py -3`, then PATH `python`.
+  - Supports:
+    - `clean`
+    - `open`
+    - `--no-pause`
 - `pyinstaller/dd_translate_helper.spec`
   - PyInstaller spec template for one-folder and one-file style builds.
 - `scripts/build_exe.ps1`

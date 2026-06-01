@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 from ..core.xml import find_language, iter_entries_with_id, load_tree
 
@@ -15,10 +12,10 @@ class CompareRow:
     status: str  # same | different | missing_target | missing_source
 
 
-def _build_texts_by_id_in_order(file_path: str, lang: str) -> Dict[str, List[str]]:
+def _build_texts_by_id_in_order(file_path: str, lang: str) -> dict[str, list[str]]:
     tree = load_tree(file_path)
     lang_el = find_language(tree.getroot(), lang)
-    mapping: Dict[str, List[str]] = {}
+    mapping: dict[str, list[str]] = {}
     for entry in iter_entries_with_id(lang_el):
         sid = entry.get("id")
         if not sid:
@@ -33,12 +30,12 @@ def build_compare_rows(
     target_file: str,
     target_lang: str,
     filter_text: str = "",
-    limit: Optional[int] = None,
-) -> List[CompareRow]:
+    limit: int | None = None,
+) -> list[CompareRow]:
     src_map = _build_texts_by_id_in_order(source_file, source_lang)
     tgt_map = _build_texts_by_id_in_order(target_file, target_lang)
 
-    rows: List[CompareRow] = []
+    rows: list[CompareRow] = []
     added = 0
 
     for sid, src_list in src_map.items():

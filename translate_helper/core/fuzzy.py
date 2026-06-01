@@ -1,6 +1,4 @@
-from __future__ import annotations
-
-from typing import Iterable, List
+from collections.abc import Iterable
 
 try:
     from rapidfuzz import fuzz as _rf_fuzz  # type: ignore
@@ -36,7 +34,7 @@ def best_text_score(needle: str, texts: Iterable[str]) -> float:
     return best
 
 
-def filter_strings(values: Iterable[str], needle: str, threshold: float = 70.0) -> List[str]:
+def filter_strings(values: Iterable[str], needle: str, threshold: float = 70.0) -> list[str]:
     q = (needle or "").strip()
     items = list(values)
     if not q:

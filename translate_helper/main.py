@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 try:
     # Package execution (python -m translate_helper.main / PyInstaller package context)
     from .gui import App

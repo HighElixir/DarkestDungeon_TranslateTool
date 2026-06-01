@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 import tkinter as tk
-from typing import Dict, List, Tuple
 
 from .path_history import PathHistoryManager
 
@@ -63,7 +60,7 @@ def init_app_state(app) -> None:
     app.var_mt_model = tk.StringVar(value="gpt-4o-mini")
     app.var_mt_base_url = tk.StringVar()
     app.var_mt_limit = tk.StringVar(value="100")
-    app.var_mt_overwrite_non_empty = tk.BooleanVar(value=False)
+    app.var_mt_overwrite_non_empty = tk.BooleanVar(value=True)
     app.var_ui_lang = tk.StringVar(value="ja")
     app.var_editor_fuzzy_threshold = tk.StringVar(value="72")
     app.var_autocp_timeout_sec = tk.StringVar(value="180")
@@ -82,44 +79,48 @@ def init_app_state(app) -> None:
     app.var_mem_out_file = tk.StringVar(value="translations.tsv")
 
     # Runtime state.
-    app._settings: Dict[str, object] = {}
+    app._settings: dict[str, object] = {}
     app._cached_rules = []
     app._term_hits = []
-    app._compare_rows_all: List[object] = []
+    app._compare_rows_all: list[object] = []
     app._compare_context_iid = ""
     app._compare_context_col = "#1"
-    app._editor_skip_data: Dict = {"sids": {}, "texts": set()}  # mod-level skip: sids={xml_path: set(sids)}, texts=set
+    app._editor_skip_data: dict = {"sids": {}, "texts": set()}  # mod-level skip: sids={xml_path: set(sids)}, texts=set
     app._editor_rows_all = []
-    app._editor_dirty_values: Dict[str, str] = {}
-    app._editor_original_values: Dict[str, str] = {}
-    app._editor_key_order_by_xml: Dict[str, List[str]] = {}
-    app._editor_tgt_to_src_info: Dict[str, Tuple] = {}
-    app._editor_iid_to_key: Dict[str, str] = {}
+    app._editor_dirty_values: dict[str, str] = {}
+    app._editor_original_values: dict[str, str] = {}
+    app._editor_key_order_by_xml: dict[str, list[str]] = {}
+    app._editor_tgt_to_src_info: dict[str, tuple] = {}
+    app._editor_iid_to_key: dict[str, str] = {}
+    app._editor_key_to_iid: dict[str, str] = {}
     app._editor_edit_iid = ""
     app._editor_edit_col = ""
     app.ent_editor_inline = None
-    app._editor_undo_stack: List[Tuple[str, str, str]] = []
-    app._editor_redo_stack: List[Tuple[str, str, str]] = []
+    app._editor_undo_stack: list[tuple[str, str, str]] = []
+    app._editor_redo_stack: list[tuple[str, str, str]] = []
     app._editor_selected_key = ""
     app._editor_suppress_select_event = False
     app._editor_suspend_auto_apply = False
     app._editor_auto_apply_job = None
+    app._editor_filter_refresh_job = None
+    app._editor_stats_refresh_job = None
+    app._editor_refresh_generation = 0
     app._editor_context_iid = ""
     app._editor_context_col = "#1"
     app._rules_scope_edit = "mod"
     app._rules_scope_apply = "mod"
     app._rules_scope_current = "mod"
-    app._te_xml_all: List[str] = []
-    app._te_xml_filtered: List[str] = []
-    app._te_target_xml_all: List[str] = []
-    app._te_source_xml_all: List[str] = []
+    app._te_xml_all: list[str] = []
+    app._te_xml_filtered: list[str] = []
+    app._te_target_xml_all: list[str] = []
+    app._te_source_xml_all: list[str] = []
     app._te_loaded_translated_mod = ""
     app._te_loaded_source_mod = ""
-    app._mem_xml_all: List[str] = []
-    app._mod_pair_cache: List[Dict[str, str]] = []
-    app._mod_cache_label_to_index: Dict[str, int] = {}
-    app._rules_cache_entries: List[Dict[str, object]] = []
-    app._poc_rows_all: List[object] = []
+    app._mem_xml_all: list[str] = []
+    app._mod_pair_cache: list[dict[str, str]] = []
+    app._mod_cache_label_to_index: dict[str, int] = {}
+    app._rules_cache_entries: list[dict[str, object]] = []
+    app._poc_rows_all: list[object] = []
     app._path_history = PathHistoryManager()
 
 

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from lxml import etree as ET
 
 ORIGINAL_COMMENT_PREFIX = "\u539f\u6587\uff1a"

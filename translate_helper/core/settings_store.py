@@ -1,7 +1,5 @@
-from __future__ import annotations
-
 import json
-from typing import Any, Dict
+from typing import Any
 
 from pathlib import Path
 
@@ -17,7 +15,7 @@ def _settings_file() -> Path:
     return settings_file_path()
 
 
-def load_settings() -> Dict[str, Any]:
+def load_settings() -> dict[str, Any]:
     primary = _settings_file()
     fallback = legacy_settings_file_path()
     candidate = primary if primary.exists() else fallback
@@ -29,10 +27,10 @@ def load_settings() -> Dict[str, Any]:
         return {}
 
 
-def save_settings(data: Dict[str, Any]) -> None:
+def save_settings(data: dict[str, Any]) -> None:
     target = _settings_file()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    tmp = target.with_name(f".{target.name}.{target.stat().st_ino if target.exists() else 'new'}.tmp")
+    tmp.write_text(payload, encoding="utf-8")
+    tmp.replace(target)

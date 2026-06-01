@@ -1,7 +1,4 @@
-from __future__ import annotations
-
 from collections import defaultdict
-from typing import List, Optional, Tuple
 
 from lxml import etree as ET
 
@@ -15,9 +12,9 @@ def do_update(
     target_lang: str,
     mismatch_policy: str = "min",
     wrap_cdata: bool = True,
-    out_file: Optional[str] = None,
+    out_file: str | None = None,
     progress_cb=None,
-) -> Tuple[int, int, List[Tuple[str, int, int]]]:
+) -> tuple[int, int, list[tuple[str, int, int]]]:
     if mismatch_policy not in ("min", "reuse_last"):
         raise ValueError("mismatch_policy must be 'min' or 'reuse_last'")
 
@@ -41,7 +38,7 @@ def do_update(
 
     updated = 0
     skipped = 0
-    mismatched: List[Tuple[str, int, int]] = []
+    mismatched: list[tuple[str, int, int]] = []
 
     keys = list(tgt_map.keys())
     total = len(keys)

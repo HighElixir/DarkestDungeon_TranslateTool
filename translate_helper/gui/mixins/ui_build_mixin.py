@@ -1,12 +1,9 @@
-from __future__ import annotations
 
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 from ..autocomplete import AutocompleteEntry, build_editor_filter_suggestions
 from ..dnd import DND_AVAILABLE, DropBinding, bind_path_drops
-
 
 class UiBuildMixin:
     """UI construction (_build_*) and DnD setup methods."""
@@ -192,7 +189,7 @@ class UiBuildMixin:
             run_box.columnconfigure(i, weight=1)
 
     def _build_translate_editor_tab(self, parent: ttk.Frame, pad: int):
-        setup_box = ttk.LabelFrame(parent, text=self._t("getting_started_translate_editor", default="利用開始（translateEditor）"))
+        setup_box = ttk.LabelFrame(parent, text=self._t("getting_started_translate_editor", default="ファイル読み込み"))
         setup_box.pack(fill="x", pady=(0, 10))
 
         ttk.Label(setup_box, text=self._t("translated_mod_dir", default="翻訳modフォルダ")).grid(
@@ -358,19 +355,22 @@ class UiBuildMixin:
         setup_box.columnconfigure(1, weight=1)
         setup_box.columnconfigure(3, weight=1)
 
-        editor_box = ttk.LabelFrame(parent, text=self._t("target_edit_target_lang", default="ターゲット直接編集（target_langのみ）"))
+        editor_box = ttk.LabelFrame(parent, text=self._t("target_edit_target_lang", default="エディット"))
         editor_box.pack(fill="both", expand=True, pady=(0, 10))
 
         editor_ctl = ttk.Frame(editor_box)
         editor_ctl.pack(fill="x", padx=pad, pady=(pad, 0))
-        ttk.Label(editor_ctl, text=self._t("filter_status_same_status_same", default="filter (status:same / -status:same)")).pack(side="left")
         self.ent_editor_filter = AutocompleteEntry(
             editor_ctl,
             build_editor_filter_suggestions,
             textvariable=self.var_editor_filter,
         )
         self.ent_editor_filter.pack(side="left", fill="x", expand=True, padx=(6, 6))
-        self.var_editor_filter.trace_add("write", lambda *_: self._refresh_editor_preview())
+        self.var_editor_filter.trace_add("write", lambda *_: self._schedule_editor_preview_refresh())
+        ttk.Label(
+            editor_ctl,
+            text=self._t("filter_status_same_status_same", default="filter (status:same / -status:same)"),
+        ).pack(side="left", padx=(0, 6))
         self.btn_editor_insert_missing = ttk.Button(
             editor_ctl,
             text=self._t("insert_missing_keys", default="不足キー挿入"),
@@ -382,8 +382,17 @@ class UiBuildMixin:
         ttk.Label(editor_box, textvariable=self.var_editor_detail).pack(anchor="w", padx=pad, pady=(2, 0))
         ttk.Label(editor_box, textvariable=self.var_editor_progress, foreground="#555").pack(anchor="w", padx=pad, pady=(0, 2))
 
-        editor_list_wrap = ttk.Frame(editor_box)
-        editor_list_wrap.pack(fill="both", expand=True, padx=pad, pady=pad)
+        editor_panes = tk.PanedWindow(
+            editor_box,
+            orient="vertical",
+            sashrelief="raised",
+            bd=0,
+        )
+        editor_panes.pack(fill="both", expand=True, padx=pad, pady=pad)
+
+        editor_list_pane = ttk.Frame(editor_panes)
+        editor_list_wrap = ttk.Frame(editor_list_pane)
+        editor_list_wrap.pack(fill="both", expand=True)
         self.tv_editor = ttk.Treeview(
             editor_list_wrap,
             columns=("file", "id", "src", "tgt", "status", "dirty"),
@@ -422,6 +431,8 @@ class UiBuildMixin:
         self.tv_editor.bind("<Control-s>", self._on_editor_ctrl_s)
         self.tv_editor.bind("<Control-S>", self._on_editor_ctrl_shift_s)
         self.tv_editor.bind("<Control-f>", self._on_editor_ctrl_f)
+        self.tv_editor.bind("<Control-l>", self._on_editor_ctrl_l)
+        self.tv_editor.bind("<Control-L>", self._on_editor_ctrl_l)
         self.tv_editor.bind("<Control-h>", self._on_editor_ctrl_h)
         self.tv_editor.bind("<Control-H>", self._on_editor_ctrl_h)
         self.tv_editor.bind("<Button-3>", self._on_editor_right_click)
@@ -430,10 +441,12 @@ class UiBuildMixin:
         self.tv_editor.bind("<Control-Shift-KeyPress-C>", lambda e: self._editor_copy_selected_rows_tsv())
         self.tv_editor.bind("<Control-Shift-KeyPress-V>", lambda e: self._editor_import_tsv_from_clipboard())
         self.tv_editor.tag_configure("status_untranslated", background="#FFF3CD")
+        self.tv_editor.tag_configure("status_blank_target", background="#FFD6A5")
         self.tv_editor.tag_configure("status_skipped", background="#E0E0E0")
         self.tv_editor.tag_configure("status_missing_target", background="#FFDEDE")
         self.tv_editor.tag_configure("status_missing_source", background="#E8D5FF")
         self.tv_editor.tag_configure("status_different", background="#D5EAFF")
+        editor_panes.add(editor_list_pane, minsize=140)
 
         self.editor_list_menu = tk.Menu(self, tearoff=0)
         self.editor_list_menu.add_command(label=self._t("copy", default="セルをコピー"), command=self._copy_editor_current_cell)
@@ -456,6 +469,19 @@ class UiBuildMixin:
         self.editor_list_menu.add_command(label=self._t("tsv_id_target", default="TSVからインポート (id+target)"), command=self._editor_import_tsv_from_clipboard)
         self.editor_list_menu.add_separator()
         self.editor_list_menu.add_command(
+            label=self._t("this_row_translation", default="この行を機械翻訳..."),
+            command=self._run_mt_popup_for_current_row,
+        )
+        self.editor_list_menu.add_command(
+            label=self._t("this_row_google_translation_web_open", default="この行をGoogle翻訳(Web)で開く"),
+            command=self._open_google_translate_for_current_row,
+        )
+        self.editor_list_menu.add_command(
+            label=self._t("target_translation", default="全対象を機械翻訳"),
+            command=self._run_mt_from_editor_context,
+        )
+        self.editor_list_menu.add_separator()
+        self.editor_list_menu.add_command(
             label=self._t("mod_rules_source_target_add", default="このmodの変換ルールにsource/targetを追加"),
             command=self._add_editor_row_term_to_mod_rules,
         )
@@ -469,12 +495,12 @@ class UiBuildMixin:
             command=self.run_editor_insert_selected_missing_target,
         )
 
-        ttk.Label(editor_box, text=self._t("source_3", default="原語（読み取り専用）")).pack(anchor="w", padx=pad, pady=(0, 2))
-        ttk.Label(editor_box, textvariable=self.var_editor_source_header).pack(
-            anchor="w", padx=pad, pady=(0, 2)
+        editor_source_pane = ttk.Frame(editor_panes)
+        ttk.Label(editor_source_pane, textvariable=self.var_editor_source_header).pack(
+            anchor="w", pady=(0, 2)
         )
-        editor_source_wrap = ttk.Frame(editor_box)
-        editor_source_wrap.pack(fill="x", expand=False, padx=pad, pady=(0, pad))
+        editor_source_wrap = ttk.Frame(editor_source_pane)
+        editor_source_wrap.pack(fill="both", expand=True)
         self.txt_editor_source = tk.Text(
             editor_source_wrap,
             wrap="none",
@@ -497,11 +523,16 @@ class UiBuildMixin:
         editor_source_wrap.columnconfigure(0, weight=1)
         editor_source_wrap.rowconfigure(0, weight=1)
         self.txt_editor_source.configure(state="disabled")
+        self.txt_editor_source.bind("<Control-f>", self._on_editor_ctrl_f)
+        self.txt_editor_source.bind("<Control-F>", self._on_editor_ctrl_f)
+        self.txt_editor_source.bind("<Control-h>", self._on_editor_ctrl_h)
+        self.txt_editor_source.bind("<Control-H>", self._on_editor_ctrl_h)
         self.txt_editor_source.bind("<Button-3>", self._on_editor_source_right_click)
+        editor_panes.add(editor_source_pane, minsize=90)
 
-        ttk.Label(editor_box, text=self._t("translated_text_edit", default="訳文（編集）")).pack(anchor="w", padx=pad, pady=(0, 2))
-        editor_text_wrap = ttk.Frame(editor_box)
-        editor_text_wrap.pack(fill="both", expand=True, padx=pad, pady=(0, pad))
+        editor_text_pane = ttk.Frame(editor_panes)
+        editor_text_wrap = ttk.Frame(editor_text_pane)
+        editor_text_wrap.pack(fill="both", expand=True)
         self.txt_editor_body = tk.Text(
             editor_text_wrap,
             wrap="none",
@@ -524,10 +555,13 @@ class UiBuildMixin:
         self.txt_editor_body.bind("<Control-s>", self._on_editor_ctrl_s)
         self.txt_editor_body.bind("<Control-S>", self._on_editor_ctrl_shift_s)
         self.txt_editor_body.bind("<Control-f>", self._on_editor_ctrl_f)
+        self.txt_editor_body.bind("<Control-l>", self._on_editor_ctrl_l)
+        self.txt_editor_body.bind("<Control-L>", self._on_editor_ctrl_l)
         self.txt_editor_body.bind("<Control-h>", self._on_editor_ctrl_h)
         self.txt_editor_body.bind("<Control-H>", self._on_editor_ctrl_h)
         self.txt_editor_body.bind("<Control-space>", self._open_snippet_popup)
         self.txt_editor_body.bind("<Button-3>", self._on_editor_text_right_click)
+        editor_panes.add(editor_text_pane, minsize=140)
 
         self.editor_source_menu = tk.Menu(self, tearoff=0)
         self.editor_source_menu.add_command(
@@ -540,6 +574,11 @@ class UiBuildMixin:
         )
         self.editor_source_menu.add_separator()
         self.editor_source_menu.add_command(
+            label=self._t("target_translation", default="全対象を機械翻訳"),
+            command=self._run_mt_from_editor_context,
+        )
+        self.editor_source_menu.add_separator()
+        self.editor_source_menu.add_command(
             label=self._t("copy_2", default="コピー"),
             command=lambda: self.txt_editor_source.event_generate("<<Copy>>"),
         )
@@ -549,7 +588,7 @@ class UiBuildMixin:
             command=lambda: self._editor_search_with_selection(self.txt_editor_source),
         )
         self.editor_source_menu.add_command(
-            label=self._t("translated_text_bulk_replace", default="訳文を一括置換..."),
+            label=self._t("translated_text_bulk_replace", default="検索..."),
             command=lambda: self._editor_bulk_replace_in_targets(self.txt_editor_source),
         )
         self.editor_source_menu.add_separator()
@@ -607,7 +646,7 @@ class UiBuildMixin:
             command=lambda: self._editor_search_with_selection(self.txt_editor_body),
         )
         self.editor_text_menu.add_command(
-            label=self._t("translated_text_bulk_replace", default="訳文を一括置換..."),
+            label=self._t("translated_text_bulk_replace", default="検索..."),
             command=lambda: self._editor_bulk_replace_in_targets(self.txt_editor_body),
         )
         self.editor_text_menu.add_separator()
@@ -628,6 +667,16 @@ class UiBuildMixin:
             label=self._t("ui_msg_328", default="スニペット管理..."),
             command=self._open_snippet_manager,
         )
+
+        # Internal area names for future instructions/debugging. These are not shown in the UI.
+        self.translate_editor_part_names = {
+            "te_load_setup": setup_box,
+            "te_editor_area": editor_box,
+            "te_filter_bar": editor_ctl,
+            "te_row_list": self.tv_editor,
+            "te_source_pane": self.txt_editor_source,
+            "te_target_pane": self.txt_editor_body,
+        }
 
     def _build_memory_tab(self, parent: ttk.Frame, pad: int):
         box = ttk.LabelFrame(parent, text=self._t("source_mod_translated_mod_tsv_tmx", default="原語mod + 翻訳mod から TSV/TMX 生成"))
@@ -847,13 +896,15 @@ class UiBuildMixin:
             mt_box, text=self._t("ui_msg_290", default="既存訳を上書き"), variable=self.var_mt_overwrite_non_empty
         )
         self.chk_mt_overwrite.grid(row=2, column=2, sticky="w", padx=pad, pady=pad)
+        self.var_mt_overwrite_non_empty.set(True)
+        self.chk_mt_overwrite.state(["selected", "disabled"])
 
         self.btn_mt_save = ttk.Button(mt_box, text=self._t("api_url_save", default="API/URL保存"), command=self._save_mt_options)
         self.btn_mt_save.grid(row=2, column=3, sticky="e", padx=pad, pady=pad)
         self.btn_mt_test = ttk.Button(
             mt_box,
-            text=self._t("gas", default="GAS疎通テスト"),
-            command=self.run_gas_mt_test,
+            text=self._t("mt_provider_test_button", default="MT疎通テスト"),
+            command=self.run_mt_provider_test,
         )
         self.btn_mt_test.grid(row=3, column=3, sticky="e", padx=pad, pady=(0, pad))
 
@@ -1072,6 +1123,11 @@ class UiBuildMixin:
         self.menu_edit.add_command(label=self._t("undo", default="Undo"), accelerator="Ctrl+Z", command=self.run_editor_undo)
         self.menu_edit.add_command(label=self._t("redo", default="Redo"), accelerator="Ctrl+Y", command=self.run_editor_redo)
         self.menu_edit.add_separator()
+        self.menu_edit.add_command(
+            label=self._t("editor_search_menu_item", default="検索..."),
+            accelerator="Ctrl+F",
+            command=self._editor_bulk_replace_in_targets,
+        )
         self.menu_edit.add_command(label=self._t("edit_rules_menu_item", default="ルール編集..."), command=self._open_rule_edit_window)
         self.menu_edit.add_command(label=self._t("bulk_replace_menu_item", default="一括置換実行..."), command=self._open_rule_apply_window)
         self.menu_edit.add_command(label=self._t("open_rule_json_menu_item", default="ルールJSONを開く..."), command=self._open_rules_file_in_editor)
@@ -1082,6 +1138,12 @@ class UiBuildMixin:
         self.menu_view = tk.Menu(self.btn_view_menu, tearoff=False)
         self.menu_view.add_command(label=self._t("poc_compare_menu_item", default="PoC比較..."), command=self._open_poc_window)
         self.menu_view.add_separator()
+        self.menu_view.add_command(
+            label=self._t("open_darkest_dungeon_folder", default="DarkestDungeonフォルダを開く"),
+            command=self._open_dd_root_folder,
+            state="disabled",
+        )
+        self._menu_view_open_dd_root_idx = self.menu_view.index("end")
         self.menu_view.add_command(
             label=self._t("open_translation_mod", default="翻訳modを開く"),
             command=self._open_translated_mod_folder,
@@ -1101,6 +1163,7 @@ class UiBuildMixin:
             command=self._show_shortcuts_help,
         )
         self.btn_view_menu.configure(menu=self.menu_view)
+        self.var_dd_root.trace_add("write", self._refresh_view_menu_mod_actions)
         self.var_translated_mod_dir.trace_add("write", self._refresh_view_menu_mod_actions)
         self.var_source_mod_dir.trace_add("write", self._refresh_view_menu_mod_actions)
         self._refresh_view_menu_mod_actions()

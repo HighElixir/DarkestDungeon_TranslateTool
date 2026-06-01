@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 from collections import defaultdict
 from copy import deepcopy
 from pathlib import Path
-from typing import Dict, Optional, Tuple
 
 from ...core.xml import find_language, iter_entries_with_id, load_tree, write_tree
 
@@ -13,10 +10,10 @@ def do_fill_source_order_with_report(
     source_lang: str,
     target_file: str,
     target_lang: str,
-    out_file: Optional[str],
-    report_file: Optional[str],
-    progress_cb=None,  # progress_cb(done:int, total:int, message:str)
-) -> Tuple[int, Dict[str, int]]:
+    out_file: str | None,
+    report_file: str | None,
+    progress_cb=None,
+) -> tuple[int, dict[str, int]]:
     src_tree = load_tree(source_file)
     src_lang_el = find_language(src_tree.getroot(), source_lang)
 

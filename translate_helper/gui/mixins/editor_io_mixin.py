@@ -1,16 +1,13 @@
-from __future__ import annotations
 
 import shutil
 from collections import defaultdict
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
 
 from lxml import etree as LET
 
 from ...core.xml import find_language, iter_entries_with_id, load_tree, write_tree
 from ...operations import insert_missing_target_entries
-
 
 class EditorIOMixin:
     """Editor file I/O: load targets, save/save-as/discard, inline edit, insert missing."""
@@ -54,8 +51,8 @@ class EditorIOMixin:
             self._clear_editor_unsaved_state()
         return True
 
-    def _group_editor_changes_by_xml(self) -> Dict[str, Dict[str, str]]:
-        changed_by_xml: Dict[str, Dict[str, str]] = {}
+    def _group_editor_changes_by_xml(self) -> dict[str, dict[str, str]]:
+        changed_by_xml: dict[str, dict[str, str]] = {}
         for key, val in self._editor_dirty_values.items():
             xml_path = key.split("::", 1)[0]
             changed_by_xml.setdefault(xml_path, {})[key] = val
@@ -65,14 +62,14 @@ class EditorIOMixin:
         self,
         *,
         target_lang: str,
-        changed_by_xml: Dict[str, Dict[str, str]],
+        changed_by_xml: dict[str, dict[str, str]],
         mode: str,
-        save_as_single_file: Optional[Path] = None,
-        save_as_dir: Optional[Path] = None,
-    ) -> Tuple[int, List[str], List[str]]:
+        save_as_single_file: Path | None = None,
+        save_as_dir: Path | None = None,
+    ) -> tuple[int, list[str], list[str]]:
         updated = 0
-        outputs: List[str] = []
-        errors: List[str] = []
+        outputs: list[str] = []
+        errors: list[str] = []
 
         for xml_path, changed in changed_by_xml.items():
             p = Path(xml_path).resolve()
@@ -88,8 +85,8 @@ class EditorIOMixin:
                 continue
 
             # Safety check: id + occurrence order must match load-time snapshot.
-            seen: Dict[str, int] = {}
-            current_keys: List[str] = []
+            seen: dict[str, int] = {}
+            current_keys: list[str] = []
             for entry in iter_entries_with_id(lang_el):
                 sid = str(entry.get("id") or "").strip()
                 if not sid:
@@ -176,8 +173,8 @@ class EditorIOMixin:
 
         pairs = self._get_active_te_xml_pairs()
 
-        pair_paths: List[Tuple[str, Path, Optional[Path]]] = []
-        missing_source_files: List[str] = []
+        pair_paths: list[tuple[str, Path, Path | None]] = []
+        missing_source_files: list[str] = []
         if translated_mod and pairs:
             for label, src_name, tgt_name in pairs:
                 tgt = (Path(translated_mod) / "localization" / tgt_name).resolve()
@@ -202,31 +199,27 @@ class EditorIOMixin:
             messagebox.showerror(self._t("error_msg", default="エラー"), self._t("edit_target_xml_not_found", default="編集対象XMLが見つかりませんでした。"))
             return
 
-        rows: List[Dict[str, object]] = []
+        rows: list[dict[str, object]] = []
         current_dirty = dict(self._editor_dirty_values)
-        new_original: Dict[str, str] = {}
-        order_by_xml: Dict[str, List[str]] = {}
-        tgt_src_info: Dict[str, Tuple[Optional[str], str]] = {}
+        new_original: dict[str, str] = {}
+        order_by_xml: dict[str, list[str]] = {}
+        tgt_src_info: dict[str, tuple[str | None, str]] = {}
+        source_maps_by_xml: dict[str, dict[str, list[str]]] = {}
+        source_lang_by_xml: dict[str, str] = {}
+        global_source_texts_by_sid: dict[str, list[str]] = {}
+        global_source_occurrences_by_sid: dict[str, list[tuple[str, str, int, str]]] = {}
         source_loaded_files = 0
-        source_warnings: List[str] = []
+        source_warnings: list[str] = []
         self._load_skip_mod()
         for _, tgt_path, src_path in pair_paths:
-            tgt_lang_el = None
-            tgt_exists = tgt_path.exists()
-            if tgt_exists:
-                try:
-                    tgt_tree = load_tree(str(tgt_path))
-                    tgt_lang_el = find_language(tgt_tree.getroot(), target_lang)
-                except Exception:
-                    continue
-
-            src_map: Dict[str, List[str]] = {}
+            p_key = str(tgt_path.resolve())
+            src_map: dict[str, list[str]] = {}
             _cur_src_lang = source_lang
             if src_path:
                 try:
                     src_tree = load_tree(str(src_path))
                     src_root = src_tree.getroot()
-                    available_langs: List[str] = []
+                    available_langs: list[str] = []
                     for lang_el in src_root.xpath(".//language[@id]"):
                         lid = str(lang_el.get("id") or "").strip()
                         if lid and lid not in available_langs:
@@ -261,11 +254,18 @@ class EditorIOMixin:
                         source_loaded_files += 1
 
                     if src_lang_el is not None:
+                        src_seen: dict[str, int] = {}
                         for entry in iter_entries_with_id(src_lang_el):
                             sid = str(entry.get("id") or "").strip()
                             if not sid:
                                 continue
-                            src_map.setdefault(sid, []).append(entry.text or "")
+                            text = entry.text or ""
+                            src_map.setdefault(sid, []).append(text)
+                            src_seen[sid] = src_seen.get(sid, 0) + 1
+                            global_source_texts_by_sid.setdefault(sid, []).append(text)
+                            global_source_occurrences_by_sid.setdefault(sid, []).append(
+                                (p_key, tgt_path.name, src_seen[sid], text)
+                            )
                 except Exception as e:
                     source_warnings.append(
                         f"{src_path.name}: "
@@ -273,10 +273,26 @@ class EditorIOMixin:
                     )
                     src_map = {}
 
+            source_maps_by_xml[p_key] = src_map
+            source_lang_by_xml[p_key] = _cur_src_lang
+
+        global_target_seen: dict[str, int] = {}
+        for _, tgt_path, src_path in pair_paths:
+            tgt_lang_el = None
+            tgt_exists = tgt_path.exists()
+            if tgt_exists:
+                try:
+                    tgt_tree = load_tree(str(tgt_path))
+                    tgt_lang_el = find_language(tgt_tree.getroot(), target_lang)
+                except Exception:
+                    continue
+
             p_key = str(tgt_path.resolve())
+            src_map = source_maps_by_xml.get(p_key, {})
+            _cur_src_lang = source_lang_by_xml.get(p_key, source_lang)
             tgt_src_info[p_key] = (str(src_path) if src_path else None, _cur_src_lang)
-            seen: Dict[str, int] = {}
-            file_keys: List[str] = []
+            seen: dict[str, int] = {}
+            file_keys: list[str] = []
             if tgt_lang_el is not None:
                 for entry in iter_entries_with_id(tgt_lang_el):
                     sid = str(entry.get("id") or "").strip()
@@ -292,8 +308,14 @@ class EditorIOMixin:
                     if cur == original and key in current_dirty:
                         current_dirty.pop(key, None)
 
+                    global_target_seen[sid] = global_target_seen.get(sid, 0) + 1
+                    global_occ = global_target_seen[sid]
                     src_list = src_map.get(sid, [])
-                    source_text = src_list[occ - 1] if occ - 1 < len(src_list) else ""
+                    if occ - 1 < len(src_list):
+                        source_text = src_list[occ - 1]
+                    else:
+                        global_src_list = global_source_texts_by_sid.get(sid, [])
+                        source_text = global_src_list[global_occ - 1] if global_occ - 1 < len(global_src_list) else ""
                     status = self._derive_editor_status(source_text, cur)
                     if status == "untranslated" and self._is_skip_marked(p_key, sid, source_text):
                         status = "skipped"
@@ -311,24 +333,24 @@ class EditorIOMixin:
                     )
             order_by_xml[p_key] = file_keys
 
-            # Append missing_target rows: source SIDs that have no matching target entry.
-            if src_map:
-                for src_sid, src_texts in src_map.items():
-                    tgt_count = seen.get(src_sid, 0)
-                    for i, src_text in enumerate(src_texts[tgt_count:], start=tgt_count + 1):
-                        missing_key = f"missing::{p_key}::{src_sid}::{i}"
-                        rows.append(
-                            {
-                                "key": missing_key,
-                                "xml_path": p_key,
-                                "file_name": tgt_path.name,
-                                "sid": src_sid,
-                                "occurrence": i,
-                                "source_text": src_text,
-                                "status": "missing_target",
-                                "text": "",
-                            }
-                        )
+        for src_sid, src_occurrences in global_source_occurrences_by_sid.items():
+            tgt_count = global_target_seen.get(src_sid, 0)
+            for global_idx, (p_key, file_name, occ, src_text) in enumerate(src_occurrences, start=1):
+                if global_idx <= tgt_count:
+                    continue
+                missing_key = f"missing::{p_key}::{src_sid}::{occ}"
+                rows.append(
+                    {
+                        "key": missing_key,
+                        "xml_path": p_key,
+                        "file_name": file_name,
+                        "sid": src_sid,
+                        "occurrence": occ,
+                        "source_text": src_text,
+                        "status": "missing_target",
+                        "text": "",
+                    }
+                )
 
         self._editor_rows_all = rows
         self._editor_original_values = new_original
@@ -493,8 +515,8 @@ class EditorIOMixin:
             messagebox.showinfo(self._t("info_msg", default="情報"), self._t("save_target", default="保存対象の変更がありません。"))
             return
 
-        single_file: Optional[Path] = None
-        out_dir: Optional[Path] = None
+        single_file: Path | None = None
+        out_dir: Path | None = None
         if xml_count == 1:
             only_xml = next(iter(changed_by_xml.keys()))
             default_name = Path(only_xml).name
@@ -545,7 +567,7 @@ class EditorIOMixin:
 
         self.run_editor_load_targets(confirm_unsaved=False)
 
-    def run_editor_insert_missing_target(self, keys: "Optional[List[str]]" = None):
+    def run_editor_insert_missing_target(self, keys: "list[str | None]" = None):
         """Insert missing_target entries into their respective XML files.
 
         Parameters
@@ -571,7 +593,7 @@ class EditorIOMixin:
             return
 
         # Group by target XML
-        by_xml: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
+        by_xml: dict[str, list[tuple[str, int]]] = defaultdict(list)
         for row in missing_rows:
             # key format: missing::{p_key}::{sid}::{occ}
             k = str(row.get("key", ""))
@@ -601,8 +623,8 @@ class EditorIOMixin:
             return
 
         total_inserted = 0
-        all_warnings: List[str] = []
-        errors: List[str] = []
+        all_warnings: list[str] = []
+        errors: list[str] = []
 
         for p_key, entries in by_xml.items():
             src_info = self._editor_tgt_to_src_info.get(p_key)
